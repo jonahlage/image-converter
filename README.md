@@ -1,6 +1,6 @@
 # Image Converter
 
-A .NET 10 REST API and a TypeScript frontend that convert images between PNG, JPEG, WebP, BMP, and TIFF, with optional resize, JPEG and WebP quality, and a before/after size comparison.
+A .NET 10 REST API and a TypeScript frontend that convert images between PNG, JPEG, WebP, BMP, and TIFF, with optional resize, JPEG and WebP quality, a before/after size comparison, and batch zip downloads.
 
 ## Live demo
 
@@ -105,6 +105,21 @@ curl -sS -D - -o out.webp \
   "http://localhost:5000/image-converter/local/convert?outputFormat=Webp&quality=85&resizeWidth=800&resizeHeight=600"
 ```
 
+### `POST /image-converter/local/convert/batch`
+
+Same query parameters as the single-image endpoint. The multipart field is `files`, repeated once per image. Every file is converted with those settings. The response is `application/zip` (`converted.zip`), streamed as each image finishes so only one image is decoded at a time.
+
+A file that fails validation or decoding does not fail the batch. The zip contains the images that succeeded plus `errors.txt`, one line per failure (`file name: reason`). The line uses the same messages as the single-image endpoint and does not include exception text. If every file fails, the response is still `200` and the zip contains only `errors.txt`.
+
+The whole request is rejected with `400` when there are no files, more than `MaxBatchFiles` files, or the summed upload size exceeds `MaxBatchBytes`. Each image still has to pass the single-image limits.
+
+```bash
+curl -sS -D - -o converted.zip \
+  -F "files=@one.png" \
+  -F "files=@two.jpg" \
+  "http://localhost:5000/image-converter/local/convert/batch?outputFormat=Webp&quality=85"
+```
+
 ## Limits
 
 Defaults live in `appsettings.json` under `ImageConversion`. Override them with environment variables such as `ImageConversion__MaxUploadBytes`.
@@ -116,6 +131,8 @@ Defaults live in `appsettings.json` under `ImageConversion`. Override them with 
 | Max source pixels | 25,000,000 |
 | Max resize width or height | 8192 px |
 | Max resize pixels | 25,000,000 |
+| Max files in one batch | 20 |
+| Max total size of one batch | 100 MiB (104857600 bytes) |
 
 The server also caps a single ImageSharp buffer allocation. These limits are aimed at decompression bombs and huge resize targets.
 

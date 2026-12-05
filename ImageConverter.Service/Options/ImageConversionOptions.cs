@@ -22,4 +22,10 @@ public sealed class ImageConversionOptions
 
     /// <summary>Maximum width × height of a resize target.</summary>
     public long MaxResizePixels { get; set; } = 25_000_000;
+
+    /// <summary>Maximum number of files accepted in one batch. Default is 20.</summary>
+    public int MaxBatchFiles { get; set; } = 20;
+
+    /// <summary>Maximum total size of one batch, in bytes. Default is 100 MiB.</summary>
+    public long MaxBatchBytes { get; set; } = 100L * 1024 * 1024;
 }

@@ -1,4 +1,6 @@
 using System.Buffers;
+using System.IO.Compression;
+using System.Text;
 using ImageConverter.Model.Dtos;
 using ImageConverter.Model.Enums;
 using ImageConverter.Service.Options;
@@ -23,6 +25,14 @@ public interface ILocalImageConverterService
         IFormFile? file,
         ImageConvertSettings settings,
         CancellationToken cancellationToken = default);
+
+    string? ValidateBatch(IReadOnlyList<IFormFile>? files);
+
+    Task WriteBatchAsync(
+        IReadOnlyList<IFormFile> files,
+        ImageConvertSettings settings,
+        Stream destination,
+        CancellationToken cancellationToken = default);
 }
 
 public class LocalImageConverterService : ILocalImageConverterService
@@ -36,6 +46,14 @@ public class LocalImageConverterService : ILocalImageConverterService
     public const string ResizeTooLargeMessage = "Resize target exceeds the maximum allowed size.";
     public const string MemoryMessage = "The image exceeds the memory limit.";
     public const string FailedMessage = "Conversion failed.";
+    public const string NoFilesMessage = "No files uploaded.";
+    public const string ErrorsEntryName = "errors.txt";
+
+    public static string TooManyFilesMessage(int maxFiles) =>
+        $"The batch exceeds the maximum of {maxFiles} files.";
+
+    public static string BatchTooLargeMessage(long maxBytes) =>
+        $"The batch exceeds the maximum allowed size of {maxBytes} bytes.";
 
     private readonly ILogger<LocalImageConverterService> _logger;
     private readonly ImageConversionOptions _options;
@@ -166,6 +184,109 @@ public class LocalImageConverterService : ILocalImageConverterService
         {
             _logger.LogError(ex, "Local image conversion failed");
             return Fail(FailedMessage);
+        }
+    }
+
+    public string? ValidateBatch(IReadOnlyList<IFormFile>? files)
+    {
+        if (files is null || files.Count == 0)
+            return NoFilesMessage;
+
+        if (files.Count > _options.MaxBatchFiles)
+            return TooManyFilesMessage(_options.MaxBatchFiles);
+
+        long total = 0;
+        foreach (var file in files)
+        {
+            if (file.Length > 0)
+                total += file.Length;
+
+            if (total > _options.MaxBatchBytes)
+                return BatchTooLargeMessage(_options.MaxBatchBytes);
+        }
+
+        return null;
+    }
+
+    public async Task WriteBatchAsync(
+        IReadOnlyList<IFormFile> files,
+        ImageConvertSettings settings,
+        Stream destination,
+        CancellationToken cancellationToken = default)
+    {
+        var validationError = ValidateBatch(files);
+        if (validationError is not null)
+            throw new InvalidOperationException(validationError);
+
+        var errors = new List<string>();
+        var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var zip = new ZipArchive(destination, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var file in files)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var result = await ConvertAsync(file, settings, cancellationToken);
+                if (!result.Success || result.FileBytes.Length == 0)
+                {
+                    errors.Add($"{ErrorLabel(file.FileName)}: {result.ErrorMessage ?? FailedMessage}");
+                    continue;
+                }
+
+                var entryName = UniqueEntryName(usedNames, result.FileName);
+                var entry = zip.CreateEntry(entryName, CompressionLevel.NoCompression);
+                await using var entryStream = entry.Open();
+                await entryStream.WriteAsync(result.FileBytes, cancellationToken);
+            }
+
+            if (errors.Count > 0)
+            {
+                var entry = zip.CreateEntry(ErrorsEntryName, CompressionLevel.Optimal);
+                await using var entryStream = entry.Open();
+                var payload = Encoding.UTF8.GetBytes(string.Join('\n', errors) + "\n");
+                await entryStream.WriteAsync(payload, cancellationToken);
+            }
+        }
+
+        _logger.LogInformation(
+            "Batch converted {FileCount} files with {FailureCount} failures",
+            files.Count,
+            errors.Count);
+    }
+
+    private static string ErrorLabel(string? fileName)
+    {
+        var leaf = (fileName ?? string.Empty).Replace('\\', '/');
+        var slash = leaf.LastIndexOf('/');
+        if (slash >= 0)
+            leaf = leaf[(slash + 1)..];
+
+        var buffer = new char[Math.Min(leaf.Length, 120)];
+        var length = 0;
+        foreach (var c in leaf)
+        {
+            if (length == buffer.Length)
+                break;
+            if (c is '\r' or '\n' or '\0')
+                continue;
+            buffer[length++] = c;
+        }
+
+        var cleaned = new string(buffer, 0, length).Trim();
+        return cleaned.Length == 0 ? "upload" : cleaned;
+    }
+
+    private static string UniqueEntryName(HashSet<string> used, string fileName)
+    {
+        if (used.Add(fileName))
+            return fileName;
+
+        var extension = Path.GetExtension(fileName);
+        var baseName = Path.GetFileNameWithoutExtension(fileName);
+        for (var i = 2; ; i++)
+        {
+            var candidate = $"{baseName}-{i}{extension}";
+            if (used.Add(candidate))
+                return candidate;
         }
     }
 

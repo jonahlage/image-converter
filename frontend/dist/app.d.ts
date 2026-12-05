@@ -1,6 +1,7 @@
 declare const API_BASE: any;
 interface ConversionState {
-    originalFile: File | null;
+    files: File[];
+    activeIndex: number;
     originalPreviewUrl: string | null;
     convertedBlobUrl: string | null;
     convertedFileName: string | null;
@@ -9,11 +10,21 @@ interface ConversionState {
 }
 declare const state: ConversionState;
 declare function $(id: string): HTMLElement;
+declare function activeFile(): File | null;
 declare function init(): void;
 declare function usesQuality(format: string): boolean;
 declare function syncQualityControls(): void;
-declare function handleFile(file: File): void;
+declare function buildQuery(): string;
+declare function addFiles(incoming: File[]): void;
+declare function selectFile(index: number): void;
+declare function removeFile(index: number): void;
+declare function renderFileList(): void;
+declare function showActiveFile(): void;
 declare function convert(): Promise<void>;
+declare function downloadAll(): Promise<void>;
+declare function setBusy(busy: boolean, status?: string): void;
+declare function fileNameFromDisposition(header: string | null): string | null;
+declare function errorMessage(err: unknown): string;
 declare function showSizeCompare(originalBytes: number, outputBytes: number): void;
 declare function hideSizeCompare(): void;
 declare function formatBytes(bytes: number): string;

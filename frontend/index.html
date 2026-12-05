@@ -195,6 +195,29 @@
     .size-compare.smaller { color: #4ade80; }
     .size-compare.larger { color: #fbbf24; }
 
+    .file-list {
+      list-style: none;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+      max-width: 800px;
+      margin: -0.75rem auto 1.25rem;
+      padding: 0;
+    }
+    .file-list[hidden] { display: none; }
+    .file-list li { display: flex; gap: 0.25rem; }
+    .file-chip, .file-remove {
+      background: #1e1e2e;
+      border: 1px solid #27272a;
+      color: #e4e4e7;
+      border-radius: 999px;
+      padding: 0.25rem 0.7rem;
+      font-size: 0.8rem;
+      cursor: pointer;
+    }
+    .file-chip.active { border-color: #6366f1; color: #c7d2fe; }
+    .file-remove { padding: 0.25rem 0.55rem; color: #a1a1aa; }
+
     input[type="file"] { display: none; }
   </style>
 </head>
@@ -207,11 +230,12 @@
   <div id="dropzone" class="dropzone">
     <div class="dropzone-icon">📁</div>
     <div class="dropzone-text">
-      <strong>Click to browse</strong> or drag & drop an image here<br />
-      PNG, JPG, WEBP, BMP, TIFF
+      <strong>Click to browse</strong> or drag & drop images here<br />
+      PNG, JPG, WEBP, BMP, TIFF — select several to download a zip
     </div>
   </div>
-  <input type="file" id="fileInput" accept="image/*" />
+  <input type="file" id="fileInput" accept="image/*" multiple />
+  <ul id="fileList" class="file-list" hidden></ul>
 
   <div class="controls">
     <div class="control-group">
@@ -244,6 +268,7 @@
     </div>
     <button id="convertBtn" class="btn btn-primary" disabled>Convert</button>
     <button id="downloadBtn" class="btn btn-success" disabled>Download</button>
+    <button id="downloadAllBtn" class="btn btn-success" disabled>Download all</button>
     <button id="clearBtn" class="btn btn-ghost">Clear</button>
   </div>
 

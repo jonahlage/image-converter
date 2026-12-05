@@ -57,6 +57,44 @@ public class ImageConverterController : ControllerBase
         return File(result.FileBytes, result.ContentType, result.FileName);
     }
 
+    /// <summary>
+    /// Converts every uploaded file with the same settings and streams a zip.
+    /// A file that fails is listed in errors.txt; the rest of the batch is still returned.
+    /// </summary>
+    [HttpPost("local/convert/batch")]
+    [Consumes("multipart/form-data")]
+    [ServiceFilter(typeof(BatchUploadLimitFilter))]
+    [ProducesResponseType(typeof(FileResult), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> LocalConvertBatch(
+        [FromQuery] ImageOutputFormat outputFormat = ImageOutputFormat.Png,
+        [FromQuery] int jpegQuality = 90,
+        [FromQuery] int? quality = null,
+        [FromQuery] bool lossless = false,
+        [FromQuery] int? resizeWidth = null,
+        [FromQuery] int? resizeHeight = null,
+        CancellationToken cancellationToken = default)
+    {
+        // Read the form here so an empty multipart body is "no files", not a binding error.
+        var form = await Request.ReadFormAsync(cancellationToken);
+        var error = _localService.ValidateBatch(form.Files);
+        if (error is not null)
+            return BadRequest(new { error });
+
+        var settings = new ImageConvertSettings
+        {
+            OutputFormat = outputFormat,
+            JpegQuality = jpegQuality,
+            Quality = quality,
+            Lossless = lossless,
+            ResizeWidth = resizeWidth,
+            ResizeHeight = resizeHeight
+        };
+        var batch = form.Files;
+        return new BatchZipResult((stream, token) =>
+            _localService.WriteBatchAsync(batch, settings, stream, token));
+    }
+
     internal static void WriteSizeHeaders(HttpResponse response, LocalConvertResponseDto result)
     {
         var outputBytes = result.FileBytes.Length;
