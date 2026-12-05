@@ -15,8 +15,11 @@
 FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
 WORKDIR /src
 
-# Copy solution and project files first (cache NuGet restore)
+# Copy solution and project files first (cache NuGet restore).
+# Directory.Build.props points the ImageSharp 3.2 license check at sixlabors.lic.
+# Both files have to be in the build context before restore and the Release publish.
 COPY ImageConverter.sln ./
+COPY Directory.Build.props sixlabors.lic ./
 COPY ImageConverter.API/ImageConverter.API.csproj ImageConverter.API/
 COPY ImageConverter.Service/ImageConverter.Service.csproj ImageConverter.Service/
 COPY ImageConverter.Model/ImageConverter.Model.csproj ImageConverter.Model/

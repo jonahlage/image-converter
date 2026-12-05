@@ -124,15 +124,13 @@ Add more with the `ALLOWED_ORIGINS` environment variable (comma-separated) or `C
 
 ## ImageSharp
 
-`SixLabors.ImageSharp` is pinned to **3.1.12**.
+`SixLabors.ImageSharp` is **3.2.1**.
 
-ImageSharp 3.x uses the [Six Labors Split License](https://github.com/SixLabors/ImageSharp/blob/main/LICENSE). That license grants Apache 2.0 terms for open-source or source-available software, non-profits, and for-profit use under 1M USD annual gross revenue. Other direct use needs a commercial license. Pinning 3.1.12 does not change those terms.
+ImageSharp 3.x uses the [Six Labors Split License](https://github.com/SixLabors/ImageSharp/blob/main/LICENSE). That license grants Apache 2.0 terms for open-source or source-available software, non-profits, and for-profit use under 1M USD annual gross revenue. Other direct use needs a commercial license.
 
-From 3.2.0 on, a direct package reference fails `dotnet build -c Release` and `dotnet publish -c Release` unless a Six Labors license key is configured (`No Six Labors license found`). 3.1.12 is the newest 3.1 release and does not run that check, which is why the projects pin it. No license key is stored in this repository.
+From 3.2.0 on, a direct package reference fails `dotnet build -c Release` and `dotnet publish -c Release` unless a Six Labors license key is configured. This repository commits an assembly-scoped community license as `sixlabors.lic`. `Directory.Build.props` sets `SixLaborsLicenseFile` so `ImageConverter.Service` and `ImageConverter.Tests` both pick it up. The key names those two assemblies, is meant to be committed, and expires 2028-03-04 UTC.
 
-The tradeoff is security coverage. NuGet reports six advisories against 3.1.12 (four high, two moderate), fixed in 3.2.0, including TIFF encode and decode issues this API can reach. Upload, pixel, and resize limits reduce some abuse; they are not a substitute for those fixes. To take the fixes, get a key from [sixlabors.com/pricing](https://sixlabors.com/pricing/) (a free community key when the Split License's Apache 2.0 conditions apply, otherwise a commercial key), provide it as a secret rather than committing it, and raise the package version.
-
-`dotnet build` may print NU1902/NU1903 warnings for that pin. The build still succeeds.
+3.2.1 includes the fixes for the six NuGet advisories reported against 3.1.12, including TIFF encode and decode issues this API can reach. Upload, pixel, and resize limits stay in place.
 
 ## Project layout
 
