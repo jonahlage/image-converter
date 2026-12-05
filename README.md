@@ -41,7 +41,7 @@ npm run build
 npx --yes serve -l 3000
 ```
 
-Open **http://localhost:3000**. The page calls the API on port 5000.
+Open **http://localhost:3000**. The page calls the API on port 5000. Drop images anywhere on the page, paste an image from the clipboard, or browse for files. The original and converted previews sit side by side and show pixel dimensions, byte size, and the percent change.
 
 ### Tests
 

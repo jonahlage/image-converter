@@ -29,6 +29,8 @@ declare let dragStart: {
 } | null;
 declare function $(id: string): HTMLElement;
 declare function activeFile(): File | null;
+declare function filesFromClipboard(data: DataTransfer | null): File[];
+declare function namePastedFile(file: File, index: number): File;
 declare function init(): void;
 declare function usesQuality(format: string): boolean;
 declare function syncQualityControls(): void;
@@ -41,6 +43,7 @@ declare function showActiveFile(): void;
 declare function convert(): Promise<void>;
 declare function downloadAll(): Promise<void>;
 declare function setBusy(busy: boolean, status?: string): void;
+declare function outputDimensions(response: Response): string;
 declare function fileNameFromDisposition(header: string | null): string | null;
 declare function errorMessage(err: unknown): string;
 declare function showSizeCompare(originalBytes: number, outputBytes: number): void;

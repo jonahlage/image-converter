@@ -25,6 +25,33 @@ function $(id) {
 function activeFile() {
     return state.files[state.activeIndex] ?? null;
 }
+function filesFromClipboard(data) {
+    if (!data)
+        return [];
+    const files = [];
+    if (data.items) {
+        for (const item of data.items) {
+            if (item.kind !== "file")
+                continue;
+            const file = item.getAsFile();
+            if (file)
+                files.push(namePastedFile(file, files.length + 1));
+        }
+    }
+    if (files.length === 0) {
+        for (const file of data.files)
+            files.push(namePastedFile(file, files.length + 1));
+    }
+    return files;
+}
+function namePastedFile(file, index) {
+    if (file.name && file.name !== "image.png" && file.name !== "blob")
+        return file;
+    const subtype = (file.type || "image/png").split("/")[1] || "png";
+    const extension = subtype === "jpeg" ? "jpg" : subtype;
+    const name = index === 1 ? `pasted-image.${extension}` : `pasted-image-${index}.${extension}`;
+    return new File([file], name, { type: file.type || "image/png" });
+}
 function init() {
     const dropzone = $("dropzone");
     const fileInput = $("fileInput");
@@ -51,6 +78,36 @@ function init() {
         }
     });
     dropzone.addEventListener("click", () => fileInput.click());
+    window.addEventListener("dragover", (event) => {
+        if (!event.dataTransfer)
+            return;
+        event.preventDefault();
+        dropzone.classList.add("dragover");
+    });
+    window.addEventListener("dragleave", (event) => {
+        if (event.relatedTarget)
+            return;
+        dropzone.classList.remove("dragover");
+    });
+    window.addEventListener("drop", (event) => {
+        dropzone.classList.remove("dragover");
+        if (event.target instanceof Node && dropzone.contains(event.target))
+            return;
+        event.preventDefault();
+        const files = event.dataTransfer?.files;
+        if (files?.length)
+            addFiles(Array.from(files));
+    });
+    window.addEventListener("paste", (event) => {
+        const target = event.target;
+        if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)
+            return;
+        const files = filesFromClipboard(event.clipboardData);
+        if (files.length === 0)
+            return;
+        event.preventDefault();
+        addFiles(files);
+    });
     fileInput.addEventListener("change", () => {
         if (fileInput.files?.length) {
             addFiles(Array.from(fileInput.files));
@@ -322,7 +379,10 @@ async function convert() {
             convImg.style.display = "block";
             $("convertedPlaceholder").style.display = "none";
         }
-        $("convertedInfo").textContent = `${fileName} — ${formatBytes(blob.size)} — ${state.conversionTimeMs}ms`;
+        const dimensions = outputDimensions(response);
+        const dimensionText = dimensions ? `${dimensions} — ` : "";
+        $("convertedInfo").textContent =
+            `${fileName} — ${dimensionText}${formatBytes(blob.size)} — ${state.conversionTimeMs}ms`;
         showSizeCompare(file.size, blob.size);
         $("downloadBtn").disabled = false;
         $("status").textContent = `Conversion complete in ${state.conversionTimeMs}ms`;
@@ -381,6 +441,13 @@ function setBusy(busy, status) {
         $("status").textContent = status;
         $("status").className = "status info";
     }
+}
+function outputDimensions(response) {
+    const width = response.headers.get("x-output-width");
+    const height = response.headers.get("x-output-height");
+    if (!width || !height)
+        return "";
+    return `${width}×${height}`;
 }
 function fileNameFromDisposition(header) {
     if (!header)
