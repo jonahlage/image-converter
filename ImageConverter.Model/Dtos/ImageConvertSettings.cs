@@ -28,6 +28,12 @@ public sealed class ImageConvertSettings
     /// </summary>
     public bool Lossless { get; init; }
 
+    /// <summary>
+    /// Removes EXIF (including GPS), IPTC, and XMP before encoding. The ICC color
+    /// profile is kept. Defaults to true, including when the query parameter is omitted.
+    /// </summary>
+    public bool StripMetadata { get; init; } = true;
+
     public int? ResizeWidth { get; init; }
 
     public int? ResizeHeight { get; init; }

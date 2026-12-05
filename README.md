@@ -80,12 +80,15 @@ Multipart form field `file`, plus query parameters:
 | `jpegQuality` | JPEG quality when `quality` is omitted, clamped to 1–100 | `90` |
 | `quality` | JPEG and WebP quality, clamped to 1–100. Overrides `jpegQuality` for JPEG. The demo sends `85`. | omitted |
 | `lossless` | WebP only. `true` writes a lossless WebP. | `false` |
+| `stripMetadata` | Remove EXIF (including GPS), IPTC, and XMP. The ICC color profile is kept. | `true` |
 | `resizeWidth` | Optional width in pixels | none |
 | `resizeHeight` | Optional height in pixels | none |
 
 When `quality` and `lossless` are both omitted, JPEG still uses `jpegQuality` (default 90) and WebP still uses the previous encoder defaults. Passing `quality` forces a lossy WebP at that quality. `lossless=true` forces a lossless WebP. The demo's quality slider starts at 85 and is shown only for JPEG and WebP; the lossless checkbox is shown only for WebP.
 
-When both resize dimensions are set, the image is fitted inside that box and the aspect ratio is kept. When only one is set, the other side follows the aspect ratio. Animated images are converted from the first frame, and source metadata is not copied into the output.
+When both resize dimensions are set, the image is fitted inside that box and the aspect ratio is kept. When only one is set, the other side follows the aspect ratio. Animated images are converted from the first frame.
+
+`stripMetadata` defaults to `true` even when the parameter is omitted, which is a deliberate change from the previous decoder setting that skipped every metadata block. EXIF (including GPS), IPTC, and XMP are removed. An ICC profile on the source is copied to the output. `stripMetadata=false` keeps EXIF, IPTC, XMP, and ICC. The demo checkbox starts checked.
 
 Success returns the converted bytes with a `Content-Type` and a sanitized file name. The response also carries the size comparison:
 

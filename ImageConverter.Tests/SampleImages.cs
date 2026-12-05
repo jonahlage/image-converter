@@ -1,4 +1,10 @@
+using System.Text;
 using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.Formats.Jpeg;
+using SixLabors.ImageSharp.Metadata.Profiles.Exif;
+using SixLabors.ImageSharp.Metadata.Profiles.Icc;
+using SixLabors.ImageSharp.Metadata.Profiles.Iptc;
+using SixLabors.ImageSharp.Metadata.Profiles.Xmp;
 using SixLabors.ImageSharp.PixelFormats;
 
 namespace ImageConverter.Tests;
@@ -36,6 +42,72 @@ internal static class SampleImages
         using var stream = new MemoryStream();
         image.SaveAsPng(stream);
         return stream.ToArray();
+    }
+
+    public const string SecretSoftware = "secret-software";
+    public const string SecretCaption = "secret-caption";
+    public const string SecretTitle = "secret-title";
+
+    /// <summary>
+    /// JPEG carrying EXIF GPS, IPTC, XMP, and an ICC profile.
+    /// </summary>
+    public static byte[] TaggedJpeg(out byte[] iccBytes)
+    {
+        iccBytes = MinimalIcc();
+        using var image = new Image<Rgba32>(16, 12, new Rgba32(20, 140, 90, 255));
+        var exif = new ExifProfile();
+        exif.SetValue(ExifTag.Software, SecretSoftware);
+        exif.SetValue(ExifTag.GPSLatitudeRef, "N");
+        exif.SetValue(ExifTag.GPSLatitude, new[]
+        {
+            new Rational(47, 1),
+            new Rational(37, 1),
+            new Rational(0, 1)
+        });
+        image.Metadata.ExifProfile = exif;
+
+        var iptc = new IptcProfile();
+        iptc.SetValue(IptcTag.Caption, SecretCaption, strict: false);
+        image.Metadata.IptcProfile = iptc;
+
+        var xmp = "<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>" +
+                  "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">" +
+                  "<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">" +
+                  "<rdf:Description xmlns:dc=\"http://purl.org/dc/elements/1.1/\">" +
+                  "<dc:title>" + SecretTitle + "</dc:title>" +
+                  "</rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end=\"w\"?>";
+        image.Metadata.XmpProfile = new XmpProfile(Encoding.UTF8.GetBytes(xmp));
+        image.Metadata.IccProfile = new IccProfile(iccBytes);
+
+        using var stream = new MemoryStream();
+        image.SaveAsJpeg(stream, new JpegEncoder { Quality = 90 });
+        return stream.ToArray();
+    }
+
+    /// <summary>
+    /// A small ICC profile ImageSharp accepts as metadata: a display RGB header plus one
+    /// in-range tag. It is not a full color transform. The test checks that these bytes survive.
+    /// </summary>
+    private static byte[] MinimalIcc()
+    {
+        const int length = 152;
+        var data = new byte[length];
+        data[2] = (byte)(length >> 8);
+        data[3] = (byte)length;
+        data[8] = 2;
+        data[9] = 0x20;
+        "mntr"u8.CopyTo(data.AsSpan(12));
+        "RGB "u8.CopyTo(data.AsSpan(16));
+        "XYZ "u8.CopyTo(data.AsSpan(20));
+        data[24] = 0x07;
+        data[25] = 0xE6;
+        "acsp"u8.CopyTo(data.AsSpan(36));
+        data[131] = 1;
+        "desc"u8.CopyTo(data.AsSpan(132));
+        data[139] = 144;
+        data[143] = 8;
+        "text"u8.CopyTo(data.AsSpan(144));
+        return data;
     }
 
     /// <summary>

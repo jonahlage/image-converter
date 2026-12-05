@@ -33,21 +33,14 @@ public class ImageConverterController : ControllerBase
         [FromQuery] int jpegQuality = 90,
         [FromQuery] int? quality = null,
         [FromQuery] bool lossless = false,
+        [FromQuery] bool stripMetadata = true,
         [FromQuery] int? resizeWidth = null,
         [FromQuery] int? resizeHeight = null,
         CancellationToken cancellationToken = default)
     {
         var result = await _localService.ConvertAsync(
             file,
-            new ImageConvertSettings
-            {
-                OutputFormat = outputFormat,
-                JpegQuality = jpegQuality,
-                Quality = quality,
-                Lossless = lossless,
-                ResizeWidth = resizeWidth,
-                ResizeHeight = resizeHeight
-            },
+            CreateSettings(outputFormat, jpegQuality, quality, lossless, stripMetadata, resizeWidth, resizeHeight),
             cancellationToken);
 
         if (!result.Success || result.FileBytes.Length == 0)
@@ -71,6 +64,7 @@ public class ImageConverterController : ControllerBase
         [FromQuery] int jpegQuality = 90,
         [FromQuery] int? quality = null,
         [FromQuery] bool lossless = false,
+        [FromQuery] bool stripMetadata = true,
         [FromQuery] int? resizeWidth = null,
         [FromQuery] int? resizeHeight = null,
         CancellationToken cancellationToken = default)
@@ -81,19 +75,31 @@ public class ImageConverterController : ControllerBase
         if (error is not null)
             return BadRequest(new { error });
 
-        var settings = new ImageConvertSettings
+        var settings = CreateSettings(
+            outputFormat, jpegQuality, quality, lossless, stripMetadata, resizeWidth, resizeHeight);
+        var batch = form.Files;
+        return new BatchZipResult((stream, token) =>
+            _localService.WriteBatchAsync(batch, settings, stream, token));
+    }
+
+    private static ImageConvertSettings CreateSettings(
+        ImageOutputFormat outputFormat,
+        int jpegQuality,
+        int? quality,
+        bool lossless,
+        bool stripMetadata,
+        int? resizeWidth,
+        int? resizeHeight) =>
+        new()
         {
             OutputFormat = outputFormat,
             JpegQuality = jpegQuality,
             Quality = quality,
             Lossless = lossless,
+            StripMetadata = stripMetadata,
             ResizeWidth = resizeWidth,
             ResizeHeight = resizeHeight
         };
-        var batch = form.Files;
-        return new BatchZipResult((stream, token) =>
-            _localService.WriteBatchAsync(batch, settings, stream, token));
-    }
 
     internal static void WriteSizeHeaders(HttpResponse response, LocalConvertResponseDto result)
     {

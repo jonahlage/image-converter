@@ -106,6 +106,9 @@ function buildQuery(): string {
   }
   const resizeWidth = ($("widthInput") as HTMLInputElement).value;
   const resizeHeight = ($("heightInput") as HTMLInputElement).value;
+  params.set(
+    "stripMetadata",
+    ($("stripMetadataInput") as HTMLInputElement).checked ? "true" : "false");
   if (resizeWidth) params.set("resizeWidth", resizeWidth);
   if (resizeHeight) params.set("resizeHeight", resizeHeight);
   return params.toString();

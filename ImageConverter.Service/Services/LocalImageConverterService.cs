@@ -92,14 +92,14 @@ public class LocalImageConverterService : ILocalImageConverterService
                 return Fail(TooLargeMessage);
 
             buffer.Position = 0;
-            var decoderOptions = new DecoderOptions
+            var identifyOptions = new DecoderOptions
             {
                 Configuration = _configuration,
                 MaxFrames = 1,
                 SkipMetadata = true
             };
 
-            var info = await Image.IdentifyAsync(decoderOptions, buffer, cancellationToken);
+            var info = await Image.IdentifyAsync(identifyOptions, buffer, cancellationToken);
             if (info is null)
                 return Fail(UnrecognizedMessage);
 
@@ -119,7 +119,13 @@ public class LocalImageConverterService : ILocalImageConverterService
             }
 
             buffer.Position = 0;
-            using var image = await Image.LoadAsync(decoderOptions, buffer, cancellationToken);
+            var loadOptions = new DecoderOptions
+            {
+                Configuration = _configuration,
+                MaxFrames = 1,
+                SkipMetadata = false
+            };
+            using var image = await Image.LoadAsync(loadOptions, buffer, cancellationToken);
 
             if (resizing)
             {
@@ -142,6 +148,9 @@ public class LocalImageConverterService : ILocalImageConverterService
                 if (!Fits(image.Width, image.Height, _options.MaxResizeDimension, _options.MaxResizePixels))
                     return Fail(ResizeTooLargeMessage);
             }
+
+            if (settings.StripMetadata)
+                KeepIccOnly(image);
 
             var (encoder, contentType, extension) = GetEncoder(settings);
             using var output = new MemoryStream();
@@ -251,6 +260,18 @@ public class LocalImageConverterService : ILocalImageConverterService
             "Batch converted {FileCount} files with {FailureCount} failures",
             files.Count,
             errors.Count);
+    }
+
+    /// <summary>
+    /// Drops EXIF, IPTC, and XMP. An ICC profile stays on the image so the encoder can write it.
+    /// </summary>
+    private static void KeepIccOnly(Image image)
+    {
+        var icc = image.Metadata.IccProfile;
+        image.Metadata.ExifProfile = null;
+        image.Metadata.IptcProfile = null;
+        image.Metadata.XmpProfile = null;
+        image.Metadata.IccProfile = icc;
     }
 
     private static string ErrorLabel(string? fileName)
