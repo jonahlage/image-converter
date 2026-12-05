@@ -29,6 +29,9 @@ function init(): void {
   const convertBtn = $("convertBtn") as HTMLButtonElement;
   const downloadBtn = $("downloadBtn") as HTMLButtonElement;
   const clearBtn = $("clearBtn") as HTMLButtonElement;
+  const formatSelect = $("formatSelect") as HTMLSelectElement;
+  const qualityInput = $("qualityInput") as HTMLInputElement;
+  const losslessInput = $("losslessInput") as HTMLInputElement;
 
   dropzone.addEventListener("dragover", (e: Event) => {
     e.preventDefault();
@@ -56,9 +59,29 @@ function init(): void {
     }
   });
 
+  formatSelect.addEventListener("change", syncQualityControls);
+  qualityInput.addEventListener("input", () => {
+    $("qualityValue").textContent = qualityInput.value;
+  });
+  losslessInput.addEventListener("change", syncQualityControls);
+  syncQualityControls();
+
   convertBtn.addEventListener("click", convert);
   downloadBtn.addEventListener("click", download);
   clearBtn.addEventListener("click", clear);
+}
+
+function usesQuality(format: string): boolean {
+  return format === "1" || format === "2";
+}
+
+function syncQualityControls(): void {
+  const format = ($("formatSelect") as HTMLSelectElement).value;
+  const lossless = ($("losslessInput") as HTMLInputElement).checked && format === "2";
+  $("qualityGroup").hidden = !usesQuality(format) || lossless;
+  $("losslessGroup").hidden = format !== "2";
+  ($("qualityInput") as HTMLInputElement).disabled = lossless;
+  $("qualityValue").textContent = ($("qualityInput") as HTMLInputElement).value;
 }
 
 function handleFile(file: File): void {
@@ -83,6 +106,7 @@ function handleFile(file: File): void {
   ($("convertedImage") as HTMLImageElement).style.display = "none";
   $("convertedPlaceholder").style.display = "flex";
   $("convertedInfo").textContent = "Waiting for conversion...";
+  hideSizeCompare();
   ($("downloadBtn") as HTMLButtonElement).disabled = true;
 
   ($("convertBtn") as HTMLButtonElement).disabled = false;
@@ -95,16 +119,23 @@ async function convert(): Promise<void> {
 
   const formatSelect = $("formatSelect") as HTMLSelectElement;
   const qualityInput = $("qualityInput") as HTMLInputElement;
+  const losslessInput = $("losslessInput") as HTMLInputElement;
   const widthInput = $("widthInput") as HTMLInputElement;
   const heightInput = $("heightInput") as HTMLInputElement;
   const convertBtn = $("convertBtn") as HTMLButtonElement;
 
   const outputFormat = formatSelect.value;
-  const jpegQuality = qualityInput.value || "90";
   const resizeWidth = widthInput.value;
   const resizeHeight = heightInput.value;
 
-  let url = `${API_BASE}/local/convert?outputFormat=${outputFormat}&jpegQuality=${jpegQuality}`;
+  let url = `${API_BASE}/local/convert?outputFormat=${outputFormat}`;
+  if (usesQuality(outputFormat)) {
+    if (outputFormat === "2" && losslessInput.checked) {
+      url += "&lossless=true";
+    } else {
+      url += `&quality=${qualityInput.value || "85"}`;
+    }
+  }
   if (resizeWidth) url += `&resizeWidth=${resizeWidth}`;
   if (resizeHeight) url += `&resizeHeight=${resizeHeight}`;
 
@@ -162,6 +193,7 @@ async function convert(): Promise<void> {
 
     const sizeKb = (blob.size / 1024).toFixed(1);
     $("convertedInfo").textContent = `${fileName} — ${sizeKb} KB — ${state.conversionTimeMs}ms`;
+    showSizeCompare(state.originalFile.size, blob.size);
 
     ($("downloadBtn") as HTMLButtonElement).disabled = false;
     $("status").textContent = `Conversion complete in ${state.conversionTimeMs}ms`;
@@ -174,6 +206,30 @@ async function convert(): Promise<void> {
     convertBtn.disabled = false;
     convertBtn.textContent = "Convert";
   }
+}
+
+function showSizeCompare(originalBytes: number, outputBytes: number): void {
+  const compare = $("sizeCompare");
+  const percent = originalBytes > 0 ? ((outputBytes - originalBytes) / originalBytes) * 100 : 0;
+  const rounded = (Math.round(percent * 10) / 10).toFixed(1);
+  const sign = percent > 0 ? "+" : "";
+  compare.textContent = `${formatBytes(originalBytes)} → ${formatBytes(outputBytes)} (${sign}${rounded}%)`;
+  compare.classList.toggle("smaller", percent < 0);
+  compare.classList.toggle("larger", percent > 0);
+  compare.hidden = false;
+}
+
+function hideSizeCompare(): void {
+  const compare = $("sizeCompare");
+  compare.hidden = true;
+  compare.textContent = "";
+  compare.classList.remove("smaller", "larger");
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function download(): void {
@@ -203,6 +259,7 @@ function clear(): void {
   ($("convertedPlaceholder") as HTMLElement).innerHTML =
     `<span class="placeholder-icon">🖼️</span><span>Converted image will appear here</span>`;
   $("convertedInfo").textContent = "Waiting for conversion...";
+  hideSizeCompare();
 
   ($("convertBtn") as HTMLButtonElement).disabled = true;
   ($("downloadBtn") as HTMLButtonElement).disabled = true;

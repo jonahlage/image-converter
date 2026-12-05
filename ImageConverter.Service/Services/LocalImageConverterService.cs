@@ -21,10 +21,7 @@ public interface ILocalImageConverterService
 {
     Task<LocalConvertResponseDto> ConvertAsync(
         IFormFile? file,
-        ImageOutputFormat outputFormat,
-        int jpegQuality = 90,
-        int? resizeWidth = null,
-        int? resizeHeight = null,
+        ImageConvertSettings settings,
         CancellationToken cancellationToken = default);
 }
 
@@ -56,10 +53,7 @@ public class LocalImageConverterService : ILocalImageConverterService
 
     public async Task<LocalConvertResponseDto> ConvertAsync(
         IFormFile? file,
-        ImageOutputFormat outputFormat,
-        int jpegQuality = 90,
-        int? resizeWidth = null,
-        int? resizeHeight = null,
+        ImageConvertSettings settings,
         CancellationToken cancellationToken = default)
     {
         if (file is null || file.Length <= 0)
@@ -68,7 +62,7 @@ public class LocalImageConverterService : ILocalImageConverterService
         if (file.Length > _options.MaxUploadBytes)
             return Fail(TooLargeMessage);
 
-        var resizeError = ValidateRequestedResize(resizeWidth, resizeHeight);
+        var resizeError = ValidateRequestedResize(settings.ResizeWidth, settings.ResizeHeight);
         if (resizeError is not null)
             return Fail(resizeError);
 
@@ -97,11 +91,11 @@ public class LocalImageConverterService : ILocalImageConverterService
             if (!Fits(info.Width, info.Height, _options.MaxSourceDimension, _options.MaxSourcePixels))
                 return Fail(DimensionsMessage);
 
-            var resizing = resizeWidth.HasValue || resizeHeight.HasValue;
-            if (resizeWidth.HasValue != resizeHeight.HasValue)
+            var resizing = settings.ResizeWidth.HasValue || settings.ResizeHeight.HasValue;
+            if (settings.ResizeWidth.HasValue != settings.ResizeHeight.HasValue)
             {
                 var (predictedWidth, predictedHeight) = PredictOneSided(
-                    info.Width, info.Height, resizeWidth, resizeHeight);
+                    info.Width, info.Height, settings.ResizeWidth, settings.ResizeHeight);
                 if (!Fits(predictedWidth, predictedHeight, _options.MaxResizeDimension, _options.MaxResizePixels))
                     return Fail(ResizeTooLargeMessage);
             }
@@ -113,7 +107,7 @@ public class LocalImageConverterService : ILocalImageConverterService
             {
                 image.Mutate(ctx =>
                 {
-                    if (resizeWidth is int width && resizeHeight is int height)
+                    if (settings.ResizeWidth is int width && settings.ResizeHeight is int height)
                     {
                         ctx.Resize(new ResizeOptions
                         {
@@ -123,7 +117,7 @@ public class LocalImageConverterService : ILocalImageConverterService
                     }
                     else
                     {
-                        ctx.Resize(resizeWidth ?? 0, resizeHeight ?? 0);
+                        ctx.Resize(settings.ResizeWidth ?? 0, settings.ResizeHeight ?? 0);
                     }
                 });
 
@@ -131,7 +125,7 @@ public class LocalImageConverterService : ILocalImageConverterService
                     return Fail(ResizeTooLargeMessage);
             }
 
-            var (encoder, contentType, extension) = GetEncoder(outputFormat, jpegQuality);
+            var (encoder, contentType, extension) = GetEncoder(settings);
             using var output = new MemoryStream();
             await image.SaveAsync(output, encoder, cancellationToken);
 
@@ -139,7 +133,7 @@ public class LocalImageConverterService : ILocalImageConverterService
             _logger.LogInformation(
                 "Converted {InputBytes} bytes to {Format} ({OutputBytes} bytes) as {FileName}",
                 buffer.Length,
-                outputFormat,
+                settings.OutputFormat,
                 output.Length,
                 fileName);
 
@@ -148,7 +142,10 @@ public class LocalImageConverterService : ILocalImageConverterService
                 Success = true,
                 FileBytes = output.ToArray(),
                 ContentType = contentType,
-                FileName = fileName
+                FileName = fileName,
+                OriginalBytes = buffer.Length,
+                Width = image.Width,
+                Height = image.Height
             };
         }
         catch (UnknownImageFormatException)
@@ -244,17 +241,38 @@ public class LocalImageConverterService : ILocalImageConverterService
         };
 
     private static (IImageEncoder encoder, string contentType, string extension) GetEncoder(
-        ImageOutputFormat format, int jpegQuality)
+        ImageConvertSettings settings)
     {
-        return format switch
+        return settings.OutputFormat switch
         {
             ImageOutputFormat.Png => (new PngEncoder(), "image/png", ".png"),
-            ImageOutputFormat.Jpeg => (new JpegEncoder { Quality = Math.Clamp(jpegQuality, 1, 100) },
+            ImageOutputFormat.Jpeg => (new JpegEncoder { Quality = settings.ResolveJpegQuality() },
                 "image/jpeg", ".jpg"),
-            ImageOutputFormat.Webp => (new WebpEncoder(), "image/webp", ".webp"),
+            ImageOutputFormat.Webp => (CreateWebpEncoder(settings), "image/webp", ".webp"),
             ImageOutputFormat.Bmp => (new BmpEncoder(), "image/bmp", ".bmp"),
             ImageOutputFormat.Tiff => (new TiffEncoder(), "image/tiff", ".tiff"),
-            _ => throw new ArgumentOutOfRangeException(nameof(format), format, "Unsupported output format.")
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(settings), settings.OutputFormat, "Unsupported output format.")
+        };
+    }
+
+    /// <summary>
+    /// Omitting both <c>quality</c> and <c>lossless</c> keeps <see cref="WebpEncoder"/> defaults,
+    /// which is what older clients already received. An explicit quality forces a lossy encode
+    /// so the value is applied even when the image has an alpha channel.
+    /// </summary>
+    private static WebpEncoder CreateWebpEncoder(ImageConvertSettings settings)
+    {
+        if (!settings.Lossless && settings.Quality is null)
+            return new WebpEncoder();
+
+        if (settings.Quality is null)
+            return new WebpEncoder { FileFormat = WebpFileFormatType.Lossless };
+
+        return new WebpEncoder
+        {
+            Quality = settings.ResolveWebpQuality(),
+            FileFormat = settings.Lossless ? WebpFileFormatType.Lossless : WebpFileFormatType.Lossy
         };
     }
 }

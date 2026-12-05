@@ -14,6 +14,31 @@ internal static class SampleImages
     }
 
     /// <summary>
+    /// Opaque noise. Flat colors barely change size across JPEG/WebP quality settings.
+    /// The seed keeps the bytes stable from run to run.
+    /// </summary>
+    public static byte[] NoisyPng(int width, int height, int seed = 1)
+    {
+        using var image = new Image<Rgba32>(width, height);
+        var random = new Random(seed);
+        for (var y = 0; y < height; y++)
+        {
+            for (var x = 0; x < width; x++)
+            {
+                image[x, y] = new Rgba32(
+                    (byte)random.Next(256),
+                    (byte)random.Next(256),
+                    (byte)random.Next(256),
+                    255);
+            }
+        }
+
+        using var stream = new MemoryStream();
+        image.SaveAsPng(stream);
+        return stream.ToArray();
+    }
+
+    /// <summary>
     /// A tiny PNG whose IHDR claims a huge pixel buffer and whose payload is not a real bitmap.
     /// </summary>
     public static byte[] PngHeader(uint width, uint height)

@@ -18,6 +18,9 @@ function init() {
     const convertBtn = $("convertBtn");
     const downloadBtn = $("downloadBtn");
     const clearBtn = $("clearBtn");
+    const formatSelect = $("formatSelect");
+    const qualityInput = $("qualityInput");
+    const losslessInput = $("losslessInput");
     dropzone.addEventListener("dragover", (e) => {
         e.preventDefault();
         dropzone.classList.add("dragover");
@@ -39,9 +42,26 @@ function init() {
             handleFile(fileInput.files[0]);
         }
     });
+    formatSelect.addEventListener("change", syncQualityControls);
+    qualityInput.addEventListener("input", () => {
+        $("qualityValue").textContent = qualityInput.value;
+    });
+    losslessInput.addEventListener("change", syncQualityControls);
+    syncQualityControls();
     convertBtn.addEventListener("click", convert);
     downloadBtn.addEventListener("click", download);
     clearBtn.addEventListener("click", clear);
+}
+function usesQuality(format) {
+    return format === "1" || format === "2";
+}
+function syncQualityControls() {
+    const format = $("formatSelect").value;
+    const lossless = $("losslessInput").checked && format === "2";
+    $("qualityGroup").hidden = !usesQuality(format) || lossless;
+    $("losslessGroup").hidden = format !== "2";
+    $("qualityInput").disabled = lossless;
+    $("qualityValue").textContent = $("qualityInput").value;
 }
 function handleFile(file) {
     if (state.originalPreviewUrl)
@@ -63,6 +83,7 @@ function handleFile(file) {
     $("convertedImage").style.display = "none";
     $("convertedPlaceholder").style.display = "flex";
     $("convertedInfo").textContent = "Waiting for conversion...";
+    hideSizeCompare();
     $("downloadBtn").disabled = true;
     $("convertBtn").disabled = false;
     $("status").textContent = `Loaded "${file.name}" — choose a format and click Convert`;
@@ -73,14 +94,22 @@ async function convert() {
         return;
     const formatSelect = $("formatSelect");
     const qualityInput = $("qualityInput");
+    const losslessInput = $("losslessInput");
     const widthInput = $("widthInput");
     const heightInput = $("heightInput");
     const convertBtn = $("convertBtn");
     const outputFormat = formatSelect.value;
-    const jpegQuality = qualityInput.value || "90";
     const resizeWidth = widthInput.value;
     const resizeHeight = heightInput.value;
-    let url = `${API_BASE}/local/convert?outputFormat=${outputFormat}&jpegQuality=${jpegQuality}`;
+    let url = `${API_BASE}/local/convert?outputFormat=${outputFormat}`;
+    if (usesQuality(outputFormat)) {
+        if (outputFormat === "2" && losslessInput.checked) {
+            url += "&lossless=true";
+        }
+        else {
+            url += `&quality=${qualityInput.value || "85"}`;
+        }
+    }
     if (resizeWidth)
         url += `&resizeWidth=${resizeWidth}`;
     if (resizeHeight)
@@ -131,6 +160,7 @@ async function convert() {
         }
         const sizeKb = (blob.size / 1024).toFixed(1);
         $("convertedInfo").textContent = `${fileName} — ${sizeKb} KB — ${state.conversionTimeMs}ms`;
+        showSizeCompare(state.originalFile.size, blob.size);
         $("downloadBtn").disabled = false;
         $("status").textContent = `Conversion complete in ${state.conversionTimeMs}ms`;
         $("status").className = "status success";
@@ -144,6 +174,29 @@ async function convert() {
         convertBtn.disabled = false;
         convertBtn.textContent = "Convert";
     }
+}
+function showSizeCompare(originalBytes, outputBytes) {
+    const compare = $("sizeCompare");
+    const percent = originalBytes > 0 ? ((outputBytes - originalBytes) / originalBytes) * 100 : 0;
+    const rounded = (Math.round(percent * 10) / 10).toFixed(1);
+    const sign = percent > 0 ? "+" : "";
+    compare.textContent = `${formatBytes(originalBytes)} → ${formatBytes(outputBytes)} (${sign}${rounded}%)`;
+    compare.classList.toggle("smaller", percent < 0);
+    compare.classList.toggle("larger", percent > 0);
+    compare.hidden = false;
+}
+function hideSizeCompare() {
+    const compare = $("sizeCompare");
+    compare.hidden = true;
+    compare.textContent = "";
+    compare.classList.remove("smaller", "larger");
+}
+function formatBytes(bytes) {
+    if (bytes < 1024)
+        return `${bytes} B`;
+    if (bytes < 1024 * 1024)
+        return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 function download() {
     if (!state.convertedBlobUrl || !state.convertedFileName)
@@ -171,6 +224,7 @@ function clear() {
     $("convertedPlaceholder").innerHTML =
         `<span class="placeholder-icon">🖼️</span><span>Converted image will appear here</span>`;
     $("convertedInfo").textContent = "Waiting for conversion...";
+    hideSizeCompare();
     $("convertBtn").disabled = true;
     $("downloadBtn").disabled = true;
     $("fileInput").value = "";

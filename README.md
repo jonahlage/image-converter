@@ -1,6 +1,6 @@
 # Image Converter
 
-A .NET 10 REST API and a TypeScript frontend that convert images between PNG, JPEG, WebP, BMP, and TIFF, with optional resize and JPEG quality.
+A .NET 10 REST API and a TypeScript frontend that convert images between PNG, JPEG, WebP, BMP, and TIFF, with optional resize, JPEG and WebP quality, and a before/after size comparison.
 
 ## Live demo
 
@@ -77,18 +77,32 @@ Multipart form field `file`, plus query parameters:
 | Query | Meaning | Default |
 | --- | --- | --- |
 | `outputFormat` | `Png` (0), `Jpeg` (1), `Webp` (2), `Bmp` (3), `Tiff` (4) | `Png` |
-| `jpegQuality` | JPEG quality, clamped to 1–100 | `90` |
+| `jpegQuality` | JPEG quality when `quality` is omitted, clamped to 1–100 | `90` |
+| `quality` | JPEG and WebP quality, clamped to 1–100. Overrides `jpegQuality` for JPEG. The demo sends `85`. | omitted |
+| `lossless` | WebP only. `true` writes a lossless WebP. | `false` |
 | `resizeWidth` | Optional width in pixels | none |
 | `resizeHeight` | Optional height in pixels | none |
 
+When `quality` and `lossless` are both omitted, JPEG still uses `jpegQuality` (default 90) and WebP still uses the previous encoder defaults. Passing `quality` forces a lossy WebP at that quality. `lossless=true` forces a lossless WebP. The demo's quality slider starts at 85 and is shown only for JPEG and WebP; the lossless checkbox is shown only for WebP.
+
 When both resize dimensions are set, the image is fitted inside that box and the aspect ratio is kept. When only one is set, the other side follows the aspect ratio. Animated images are converted from the first frame, and source metadata is not copied into the output.
 
-Success returns the converted bytes with a `Content-Type` and a sanitized file name. Errors return `400` and `{ "error": "..." }`. A body over the upload limit can be rejected with `413` before the action runs. Responses do not include exception text.
+Success returns the converted bytes with a `Content-Type` and a sanitized file name. The response also carries the size comparison:
+
+| Header | Meaning |
+| --- | --- |
+| `X-Original-Bytes` | Uploaded file length |
+| `X-Output-Bytes` | Encoded file length |
+| `X-Size-Change-Percent` | `(output - original) / original × 100`, one decimal. Negative means smaller. |
+| `X-Output-Width` | Encoded width in pixels |
+| `X-Output-Height` | Encoded height in pixels |
+
+CORS exposes those headers and `Content-Disposition` so the browser demo can read them. Errors return `400` and `{ "error": "..." }`. A body over the upload limit can be rejected with `413` before the action runs. Responses do not include exception text.
 
 ```bash
 curl -sS -D - -o out.webp \
   -F "file=@photo.png" \
-  "http://localhost:5000/image-converter/local/convert?outputFormat=Webp&jpegQuality=90&resizeWidth=800&resizeHeight=600"
+  "http://localhost:5000/image-converter/local/convert?outputFormat=Webp&quality=85&resizeWidth=800&resizeHeight=600"
 ```
 
 ## Limits

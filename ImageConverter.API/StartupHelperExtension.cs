@@ -45,7 +45,14 @@ public static class StartupHelperExtension
             {
                 policy.WithOrigins(allowedOrigins)
                     .WithMethods(HttpMethods.Get, HttpMethods.Post, HttpMethods.Options)
-                    .AllowAnyHeader();
+                    .AllowAnyHeader()
+                    .WithExposedHeaders(
+                        ImageSizeReport.OriginalBytesHeader,
+                        ImageSizeReport.OutputBytesHeader,
+                        ImageSizeReport.SizeChangePercentHeader,
+                        ImageSizeReport.OutputWidthHeader,
+                        ImageSizeReport.OutputHeightHeader,
+                        "Content-Disposition");
             });
         });
 

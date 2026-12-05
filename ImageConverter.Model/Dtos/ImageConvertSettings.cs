@@ -1,0 +1,38 @@
+using ImageConverter.Model.Enums;
+
+namespace ImageConverter.Model.Dtos;
+
+/// <summary>
+/// Options for one conversion. New members stay optional so an old
+/// <c>outputFormat</c> / <c>jpegQuality</c> / resize call keeps its previous behavior.
+/// </summary>
+public sealed class ImageConvertSettings
+{
+    public ImageOutputFormat OutputFormat { get; init; } = ImageOutputFormat.Png;
+
+    /// <summary>
+    /// JPEG quality used when <see cref="Quality"/> is omitted. Clamped to 1–100.
+    /// The historical default is 90.
+    /// </summary>
+    public int JpegQuality { get; init; } = 90;
+
+    /// <summary>
+    /// Quality for JPEG and WebP, 1–100. When set, it overrides <see cref="JpegQuality"/>
+    /// for JPEG and sets the WebP encoder quality. Values outside 1–100 are clamped.
+    /// </summary>
+    public int? Quality { get; init; }
+
+    /// <summary>
+    /// Encodes WebP losslessly. Ignored for every other format. When false and
+    /// <see cref="Quality"/> is omitted, WebP keeps the previous encoder defaults.
+    /// </summary>
+    public bool Lossless { get; init; }
+
+    public int? ResizeWidth { get; init; }
+
+    public int? ResizeHeight { get; init; }
+
+    public int ResolveJpegQuality() => Math.Clamp(Quality ?? JpegQuality, 1, 100);
+
+    public int ResolveWebpQuality() => Math.Clamp(Quality ?? 75, 1, 100);
+}
