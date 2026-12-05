@@ -82,7 +82,7 @@
       text-transform: uppercase;
       letter-spacing: 0.05em;
     }
-    select, input[type="number"] {
+    select, input[type="number"], input[type="range"] {
       background: #1e1e2e;
       border: 1px solid #27272a;
       color: #e4e4e7;
@@ -92,8 +92,24 @@
       outline: none;
       min-width: 100px;
     }
-    select:focus, input[type="number"]:focus {
+    input[type="range"] {
+      padding: 0;
+      accent-color: #6366f1;
+      height: 2.25rem;
+    }
+    select:focus, input[type="number"]:focus, input[type="range"]:focus {
       border-color: #6366f1;
+    }
+    .control-group[hidden] { display: none; }
+    .check-label {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      min-height: 2.25rem;
+      font-size: 0.9rem;
+      color: #e4e4e7;
+      text-transform: none;
+      letter-spacing: 0;
     }
 
     .btn {
@@ -112,6 +128,8 @@
     .btn-primary { background: #6366f1; color: #fff; }
     .btn-success { background: #10b981; color: #fff; }
     .btn-ghost { background: #27272a; color: #a1a1aa; }
+    .btn[aria-pressed="true"] { background: #312e81; color: #e0e7ff; }
+    .crop-info { font-size: 0.8rem; color: #a1a1aa; }
 
     .preview-grid {
       display: grid;
@@ -148,12 +166,15 @@
       padding: 1rem;
       background: repeating-conic-gradient(#1a1a1f 0% 25%, #16161b 0% 50%) 50% / 20px 20px;
     }
-    .preview-body img {
+    .preview-body img,
+    .preview-body canvas {
       max-width: 100%;
       max-height: 350px;
       border-radius: 4px;
-      display: none;
     }
+    .preview-body img { display: none; }
+    .preview-body canvas { cursor: crosshair; touch-action: none; }
+    .preview-body canvas[hidden] { display: none; }
     .placeholder {
       display: flex;
       flex-direction: column;
@@ -170,24 +191,56 @@
       font-size: 0.8rem;
       color: #71717a;
     }
+    .size-compare {
+      margin-top: 0.25rem;
+      color: #e4e4e7;
+      font-variant-numeric: tabular-nums;
+    }
+    .size-compare[hidden] { display: none; }
+    .size-compare.smaller { color: #4ade80; }
+    .size-compare.larger { color: #fbbf24; }
+
+    .file-list {
+      list-style: none;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+      max-width: 800px;
+      margin: -0.75rem auto 1.25rem;
+      padding: 0;
+    }
+    .file-list[hidden] { display: none; }
+    .file-list li { display: flex; gap: 0.25rem; }
+    .file-chip, .file-remove {
+      background: #1e1e2e;
+      border: 1px solid #27272a;
+      color: #e4e4e7;
+      border-radius: 999px;
+      padding: 0.25rem 0.7rem;
+      font-size: 0.8rem;
+      cursor: pointer;
+    }
+    .file-chip.active { border-color: #6366f1; color: #c7d2fe; }
+    .file-remove { padding: 0.25rem 0.55rem; color: #a1a1aa; }
 
     input[type="file"] { display: none; }
   </style>
 </head>
 <body>
   <h1>Image Converter</h1>
-  <p class="subtitle">Upload an image, choose a format, and convert instantly</p>
+  <p class="subtitle">Drop, paste, or browse an image, then compare the result side by side</p>
 
   <div id="status" class="status info">Upload an image to get started</div>
 
   <div id="dropzone" class="dropzone">
     <div class="dropzone-icon">📁</div>
     <div class="dropzone-text">
-      <strong>Click to browse</strong> or drag & drop an image here<br />
-      PNG, JPG, WEBP, BMP, TIFF
+      <strong>Click to browse</strong>, drag and drop, or paste from the clipboard<br />
+      PNG, JPG, WEBP, GIF, BMP, TIFF, TGA, QOI — select several to download a zip
     </div>
   </div>
-  <input type="file" id="fileInput" accept="image/*" />
+  <input type="file" id="fileInput" accept="image/*,.gif,.tga,.qoi,.tif,.tiff,.bmp,.webp" multiple />
+  <ul id="fileList" class="file-list" hidden></ul>
 
   <div class="controls">
     <div class="control-group">
@@ -198,11 +251,27 @@
         <option value="2" selected>WebP</option>
         <option value="3">BMP</option>
         <option value="4">TIFF</option>
+        <option value="5">GIF</option>
+        <option value="6">TGA</option>
+        <option value="7">QOI</option>
+        <option value="favicon">Favicon pack</option>
       </select>
     </div>
-    <div class="control-group">
-      <label>JPEG Quality</label>
-      <input type="number" id="qualityInput" value="90" min="1" max="100" />
+    <div class="control-group" id="qualityGroup" hidden>
+      <label for="qualityInput">Quality <span id="qualityValue">85</span></label>
+      <input type="range" id="qualityInput" value="85" min="1" max="100" />
+    </div>
+    <div class="control-group" id="losslessGroup" hidden>
+      <label class="check-label" for="losslessInput">
+        <input type="checkbox" id="losslessInput" />
+        Lossless
+      </label>
+    </div>
+    <div class="control-group" id="metadataGroup">
+      <label class="check-label" for="stripMetadataInput">
+        <input type="checkbox" id="stripMetadataInput" checked />
+        Remove metadata
+      </label>
     </div>
     <div class="control-group">
       <label>Width (px)</label>
@@ -214,13 +283,23 @@
     </div>
     <button id="convertBtn" class="btn btn-primary" disabled>Convert</button>
     <button id="downloadBtn" class="btn btn-success" disabled>Download</button>
+    <button id="downloadAllBtn" class="btn btn-success" disabled>Download all</button>
     <button id="clearBtn" class="btn btn-ghost">Clear</button>
+  </div>
+
+  <div class="controls">
+    <button type="button" id="rotateBtn" class="btn btn-ghost">Rotation: 0°</button>
+    <button type="button" id="flipHorizontalBtn" class="btn btn-ghost" aria-pressed="false">Flip horizontal</button>
+    <button type="button" id="flipVerticalBtn" class="btn btn-ghost" aria-pressed="false">Flip vertical</button>
+    <button type="button" id="clearCropBtn" class="btn btn-ghost">Clear crop</button>
+    <span id="cropInfo" class="crop-info">Drag on the original preview to crop</span>
   </div>
 
   <div class="preview-grid">
     <div class="preview-card">
       <div class="preview-header">Original</div>
       <div class="preview-body">
+        <canvas id="originalCanvas" hidden></canvas>
         <img id="originalImage" alt="Original" />
         <div id="originalPlaceholder" class="placeholder">
           <span class="placeholder-icon">📷</span>
@@ -239,7 +318,10 @@
           <span>Converted image will appear here</span>
         </div>
       </div>
-      <div class="preview-footer" id="convertedInfo">Waiting for conversion...</div>
+      <div class="preview-footer">
+        <div id="convertedInfo">Waiting for conversion...</div>
+        <div id="sizeCompare" class="size-compare" hidden></div>
+      </div>
     </div>
   </div>
 

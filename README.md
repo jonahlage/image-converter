@@ -1,6 +1,6 @@
 # Image Converter
 
-A .NET 10 REST API and a TypeScript frontend that convert images between PNG, JPEG, WebP, BMP, and TIFF, with optional resize and JPEG quality.
+A .NET 10 REST API and a TypeScript frontend that convert images between PNG, JPEG, WebP, GIF, BMP, TIFF, TGA, and QOI, with optional resize, JPEG and WebP quality, a before/after size comparison, batch zip downloads, and a favicon pack.
 
 ## Live demo
 
@@ -41,7 +41,7 @@ npm run build
 npx --yes serve -l 3000
 ```
 
-Open **http://localhost:3000**. The page calls the API on port 5000.
+Open **http://localhost:3000**. The page calls the API on port 5000. Drop images anywhere on the page, paste an image from the clipboard, or browse for files. The original and converted previews sit side by side and show pixel dimensions, byte size, and the percent change.
 
 ### Tests
 
@@ -76,19 +76,58 @@ Multipart form field `file`, plus query parameters:
 
 | Query | Meaning | Default |
 | --- | --- | --- |
-| `outputFormat` | `Png` (0), `Jpeg` (1), `Webp` (2), `Bmp` (3), `Tiff` (4) | `Png` |
-| `jpegQuality` | JPEG quality, clamped to 1–100 | `90` |
-| `resizeWidth` | Optional width in pixels | none |
+| `outputFormat` | `Png` (0), `Jpeg` (1), `Webp` (2), `Bmp` (3), `Tiff` (4), `Gif` (5), `Tga` (6), `Qoi` (7) | `Png` |
+| `favicon` | `true` returns a zip instead of one image: `favicon.ico` (16, 32, and 48), `apple-touch-icon.png` (180), `icon-192.png`, and `icon-512.png`. Resize is ignored. Not available on the batch endpoint. | `false` |
+| `jpegQuality` | JPEG quality when `quality` is omitted, clamped to 1–100 | `90` |
+| `quality` | JPEG and WebP quality, clamped to 1–100. Overrides `jpegQuality` for JPEG. The demo sends `85`. | omitted |
+| `lossless` | WebP only. `true` writes a lossless WebP. | `false` |
+| `stripMetadata` | Remove EXIF (including GPS), IPTC, and XMP. The ICC color profile is kept. | `true` |
+| `rotate` | Clockwise rotation applied after EXIF auto-orient. `0`, `90`, `180`, or `270`. | none |
+| `flipHorizontal` | Flip left-right after rotation. | `false` |
+| `flipVertical` | Flip top-bottom after the horizontal flip. | `false` |
+| `cropX`, `cropY`, `cropWidth`, `cropHeight` | Crop rectangle in pixels after orient, rotate, and flip. All four are required together and must lie inside the image. | none |
+| `resizeWidth` | Optional width in pixels, applied after the crop | none |
 | `resizeHeight` | Optional height in pixels | none |
 
-When both resize dimensions are set, the image is fitted inside that box and the aspect ratio is kept. When only one is set, the other side follows the aspect ratio. Animated images are converted from the first frame, and source metadata is not copied into the output.
+When `quality` and `lossless` are both omitted, JPEG still uses `jpegQuality` (default 90) and WebP still uses the previous encoder defaults. Passing `quality` forces a lossy WebP at that quality. `lossless=true` forces a lossless WebP. The demo's quality slider starts at 85 and is shown only for JPEG and WebP; the lossless checkbox is shown only for WebP.
 
-Success returns the converted bytes with a `Content-Type` and a sanitized file name. Errors return `400` and `{ "error": "..." }`. A body over the upload limit can be rejected with `413` before the action runs. Responses do not include exception text.
+When both resize dimensions are set, the image is fitted inside that box and the aspect ratio is kept. When only one is set, the other side follows the aspect ratio. Animated images are converted from the first frame.
+
+`stripMetadata` defaults to `true` even when the parameter is omitted, which is a deliberate change from the previous decoder setting that skipped every metadata block. EXIF (including GPS), IPTC, and XMP are removed. An ICC profile on the source is copied to the output. `stripMetadata=false` keeps EXIF, IPTC, XMP, and ICC. The demo checkbox starts checked.
+
+Every image is auto-oriented from its EXIF orientation before anything else, so crop coordinates match the upright picture. The order is auto-orient, then `rotate`, then `flipHorizontal`, then `flipVertical`, then the crop, then resize. `rotate` values other than 0, 90, 180, and 270 are rejected. A partial crop, or one that leaves the image, is rejected. The demo draws the same order on the original preview: drag a rectangle to set the crop.
+
+Success returns the converted bytes with a `Content-Type` and a sanitized file name. The response also carries the size comparison:
+
+| Header | Meaning |
+| --- | --- |
+| `X-Original-Bytes` | Uploaded file length |
+| `X-Output-Bytes` | Encoded file length |
+| `X-Size-Change-Percent` | `(output - original) / original × 100`, one decimal. Negative means smaller. |
+| `X-Output-Width` | Encoded width in pixels |
+| `X-Output-Height` | Encoded height in pixels |
+
+CORS exposes those headers and `Content-Disposition` so the browser demo can read them. Errors return `400` and `{ "error": "..." }`. A body over the upload limit can be rejected with `413` before the action runs. Responses do not include exception text.
 
 ```bash
 curl -sS -D - -o out.webp \
   -F "file=@photo.png" \
-  "http://localhost:5000/image-converter/local/convert?outputFormat=Webp&jpegQuality=90&resizeWidth=800&resizeHeight=600"
+  "http://localhost:5000/image-converter/local/convert?outputFormat=Webp&quality=85&resizeWidth=800&resizeHeight=600"
+```
+
+### `POST /image-converter/local/convert/batch`
+
+Same query parameters as the single-image endpoint. The multipart field is `files`, repeated once per image. Every file is converted with those settings. The response is `application/zip` (`converted.zip`), streamed as each image finishes so only one image is decoded at a time.
+
+A file that fails validation or decoding does not fail the batch. The zip contains the images that succeeded plus `errors.txt`, one line per failure (`file name: reason`). The line uses the same messages as the single-image endpoint and does not include exception text. If every file fails, the response is still `200` and the zip contains only `errors.txt`.
+
+The whole request is rejected with `400` when there are no files, more than `MaxBatchFiles` files, or the summed upload size exceeds `MaxBatchBytes`. Each image still has to pass the single-image limits.
+
+```bash
+curl -sS -D - -o converted.zip \
+  -F "files=@one.png" \
+  -F "files=@two.jpg" \
+  "http://localhost:5000/image-converter/local/convert/batch?outputFormat=Webp&quality=85"
 ```
 
 ## Limits
@@ -102,6 +141,8 @@ Defaults live in `appsettings.json` under `ImageConversion`. Override them with 
 | Max source pixels | 25,000,000 |
 | Max resize width or height | 8192 px |
 | Max resize pixels | 25,000,000 |
+| Max files in one batch | 20 |
+| Max total size of one batch | 100 MiB (104857600 bytes) |
 
 The server also caps a single ImageSharp buffer allocation. These limits are aimed at decompression bombs and huge resize targets.
 
@@ -125,6 +166,8 @@ Add more with the `ALLOWED_ORIGINS` environment variable (comma-separated) or `C
 ## ImageSharp
 
 `SixLabors.ImageSharp` is **3.2.1**.
+
+GIF, TGA, and QOI use that version's built-in encoders and decoders. ICO is not one of them: 3.2.1 has no `IcoEncoder` or `IcoDecoder`, so ICO is not an input or `outputFormat`. The favicon pack still includes `favicon.ico`, built here as a PNG-in-ICO container around images encoded with the built-in PNG encoder. `favicon=true` on a batch request is rejected.
 
 ImageSharp 3.x uses the [Six Labors Split License](https://github.com/SixLabors/ImageSharp/blob/main/LICENSE). That license grants Apache 2.0 terms for open-source or source-available software, non-profits, and for-profit use under 1M USD annual gross revenue. Other direct use needs a commercial license.
 

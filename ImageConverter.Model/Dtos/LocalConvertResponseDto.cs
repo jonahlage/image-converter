@@ -10,4 +10,13 @@ public class LocalConvertResponseDto
     public string FileName { get; set; } = string.Empty;
     public bool Success { get; set; }
     public string? ErrorMessage { get; set; }
+
+    /// <summary>Uploaded file length, in bytes. Zero when conversion fails before the file is accepted.</summary>
+    public long OriginalBytes { get; set; }
+
+    /// <summary>Width of the encoded image, in pixels.</summary>
+    public int Width { get; set; }
+
+    /// <summary>Height of the encoded image, in pixels.</summary>
+    public int Height { get; set; }
 }

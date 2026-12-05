@@ -45,7 +45,14 @@ public static class StartupHelperExtension
             {
                 policy.WithOrigins(allowedOrigins)
                     .WithMethods(HttpMethods.Get, HttpMethods.Post, HttpMethods.Options)
-                    .AllowAnyHeader();
+                    .AllowAnyHeader()
+                    .WithExposedHeaders(
+                        ImageSizeReport.OriginalBytesHeader,
+                        ImageSizeReport.OutputBytesHeader,
+                        ImageSizeReport.SizeChangePercentHeader,
+                        ImageSizeReport.OutputWidthHeader,
+                        ImageSizeReport.OutputHeightHeader,
+                        "Content-Disposition");
             });
         });
 
@@ -62,6 +69,7 @@ public static class StartupHelperExtension
             ImageSharpConfigurationFactory.Create(
                 sp.GetRequiredService<IOptions<ImageConversionOptions>>().Value));
         builder.Services.AddScoped<ILocalImageConverterService, LocalImageConverterService>();
+        builder.Services.AddScoped<BatchUploadLimitFilter>();
     }
 
     public static WebApplication ConfigurePipeline(this WebApplication app)
@@ -120,7 +128,9 @@ public static class StartupHelperExtension
             || limits.MaxSourceDimension <= 0
             || limits.MaxSourcePixels <= 0
             || limits.MaxResizeDimension <= 0
-            || limits.MaxResizePixels <= 0)
+            || limits.MaxResizePixels <= 0
+            || limits.MaxBatchFiles <= 0
+            || limits.MaxBatchBytes <= 0)
         {
             throw new InvalidOperationException("ImageConversion limits must all be positive.");
         }

@@ -1,4 +1,6 @@
 using System.Buffers;
+using System.IO.Compression;
+using System.Text;
 using ImageConverter.Model.Dtos;
 using ImageConverter.Model.Enums;
 using ImageConverter.Service.Options;
@@ -8,11 +10,15 @@ using Microsoft.Extensions.Options;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Bmp;
+using SixLabors.ImageSharp.Formats.Gif;
 using SixLabors.ImageSharp.Formats.Jpeg;
 using SixLabors.ImageSharp.Formats.Png;
+using SixLabors.ImageSharp.Formats.Qoi;
+using SixLabors.ImageSharp.Formats.Tga;
 using SixLabors.ImageSharp.Formats.Tiff;
 using SixLabors.ImageSharp.Formats.Webp;
 using SixLabors.ImageSharp.Memory;
+using SixLabors.ImageSharp.Metadata.Profiles.Exif;
 using SixLabors.ImageSharp.Processing;
 
 namespace ImageConverter.Service.Services;
@@ -21,10 +27,15 @@ public interface ILocalImageConverterService
 {
     Task<LocalConvertResponseDto> ConvertAsync(
         IFormFile? file,
-        ImageOutputFormat outputFormat,
-        int jpegQuality = 90,
-        int? resizeWidth = null,
-        int? resizeHeight = null,
+        ImageConvertSettings settings,
+        CancellationToken cancellationToken = default);
+
+    string? ValidateBatch(IReadOnlyList<IFormFile>? files);
+
+    Task WriteBatchAsync(
+        IReadOnlyList<IFormFile> files,
+        ImageConvertSettings settings,
+        Stream destination,
         CancellationToken cancellationToken = default);
 }
 
@@ -37,8 +48,20 @@ public class LocalImageConverterService : ILocalImageConverterService
     public const string DimensionsMessage = "Image dimensions exceed the maximum allowed size.";
     public const string ResizePositiveMessage = "Resize dimensions must be positive.";
     public const string ResizeTooLargeMessage = "Resize target exceeds the maximum allowed size.";
+    public const string RotateMessage = "Rotate must be 90, 180, or 270.";
+    public const string CropIncompleteMessage = "Crop requires x, y, width, and height.";
+    public const string CropBoundsMessage = "Crop rectangle is outside the image.";
+    public const string FaviconBatchMessage = "Favicon packs are created one image at a time.";
     public const string MemoryMessage = "The image exceeds the memory limit.";
     public const string FailedMessage = "Conversion failed.";
+    public const string NoFilesMessage = "No files uploaded.";
+    public const string ErrorsEntryName = "errors.txt";
+
+    public static string TooManyFilesMessage(int maxFiles) =>
+        $"The batch exceeds the maximum of {maxFiles} files.";
+
+    public static string BatchTooLargeMessage(long maxBytes) =>
+        $"The batch exceeds the maximum allowed size of {maxBytes} bytes.";
 
     private readonly ILogger<LocalImageConverterService> _logger;
     private readonly ImageConversionOptions _options;
@@ -56,10 +79,7 @@ public class LocalImageConverterService : ILocalImageConverterService
 
     public async Task<LocalConvertResponseDto> ConvertAsync(
         IFormFile? file,
-        ImageOutputFormat outputFormat,
-        int jpegQuality = 90,
-        int? resizeWidth = null,
-        int? resizeHeight = null,
+        ImageConvertSettings settings,
         CancellationToken cancellationToken = default)
     {
         if (file is null || file.Length <= 0)
@@ -68,7 +88,7 @@ public class LocalImageConverterService : ILocalImageConverterService
         if (file.Length > _options.MaxUploadBytes)
             return Fail(TooLargeMessage);
 
-        var resizeError = ValidateRequestedResize(resizeWidth, resizeHeight);
+        var resizeError = ValidateRequestedResize(settings.ResizeWidth, settings.ResizeHeight);
         if (resizeError is not null)
             return Fail(resizeError);
 
@@ -80,14 +100,14 @@ public class LocalImageConverterService : ILocalImageConverterService
                 return Fail(TooLargeMessage);
 
             buffer.Position = 0;
-            var decoderOptions = new DecoderOptions
+            var identifyOptions = new DecoderOptions
             {
                 Configuration = _configuration,
                 MaxFrames = 1,
                 SkipMetadata = true
             };
 
-            var info = await Image.IdentifyAsync(decoderOptions, buffer, cancellationToken);
+            var info = await Image.IdentifyAsync(identifyOptions, buffer, cancellationToken);
             if (info is null)
                 return Fail(UnrecognizedMessage);
 
@@ -97,23 +117,32 @@ public class LocalImageConverterService : ILocalImageConverterService
             if (!Fits(info.Width, info.Height, _options.MaxSourceDimension, _options.MaxSourcePixels))
                 return Fail(DimensionsMessage);
 
-            var resizing = resizeWidth.HasValue || resizeHeight.HasValue;
-            if (resizeWidth.HasValue != resizeHeight.HasValue)
-            {
-                var (predictedWidth, predictedHeight) = PredictOneSided(
-                    info.Width, info.Height, resizeWidth, resizeHeight);
-                if (!Fits(predictedWidth, predictedHeight, _options.MaxResizeDimension, _options.MaxResizePixels))
-                    return Fail(ResizeTooLargeMessage);
-            }
-
             buffer.Position = 0;
-            using var image = await Image.LoadAsync(decoderOptions, buffer, cancellationToken);
-
-            if (resizing)
+            var loadOptions = new DecoderOptions
             {
+                Configuration = _configuration,
+                MaxFrames = 1,
+                SkipMetadata = false
+            };
+            using var image = await Image.LoadAsync(loadOptions, buffer, cancellationToken);
+
+            var transformError = ApplyTransforms(image, settings);
+            if (transformError is not null)
+                return Fail(transformError);
+
+            if (!settings.Favicon && (settings.ResizeWidth.HasValue || settings.ResizeHeight.HasValue))
+            {
+                if (settings.ResizeWidth.HasValue != settings.ResizeHeight.HasValue)
+                {
+                    var (predictedWidth, predictedHeight) = PredictOneSided(
+                        image.Width, image.Height, settings.ResizeWidth, settings.ResizeHeight);
+                    if (!Fits(predictedWidth, predictedHeight, _options.MaxResizeDimension, _options.MaxResizePixels))
+                        return Fail(ResizeTooLargeMessage);
+                }
+
                 image.Mutate(ctx =>
                 {
-                    if (resizeWidth is int width && resizeHeight is int height)
+                    if (settings.ResizeWidth is int width && settings.ResizeHeight is int height)
                     {
                         ctx.Resize(new ResizeOptions
                         {
@@ -123,7 +152,7 @@ public class LocalImageConverterService : ILocalImageConverterService
                     }
                     else
                     {
-                        ctx.Resize(resizeWidth ?? 0, resizeHeight ?? 0);
+                        ctx.Resize(settings.ResizeWidth ?? 0, settings.ResizeHeight ?? 0);
                     }
                 });
 
@@ -131,7 +160,31 @@ public class LocalImageConverterService : ILocalImageConverterService
                     return Fail(ResizeTooLargeMessage);
             }
 
-            var (encoder, contentType, extension) = GetEncoder(outputFormat, jpegQuality);
+            if (settings.StripMetadata)
+                KeepIccOnly(image);
+
+            if (settings.Favicon)
+            {
+                var zip = FaviconPack.Create(image);
+                var zipName = FaviconDownloadName(file.FileName);
+                _logger.LogInformation(
+                    "Built a favicon pack from {InputBytes} bytes ({OutputBytes} bytes) as {FileName}",
+                    buffer.Length,
+                    zip.Length,
+                    zipName);
+                return new LocalConvertResponseDto
+                {
+                    Success = true,
+                    FileBytes = zip,
+                    ContentType = "application/zip",
+                    FileName = zipName,
+                    OriginalBytes = buffer.Length,
+                    Width = image.Width,
+                    Height = image.Height
+                };
+            }
+
+            var (encoder, contentType, extension) = GetEncoder(settings);
             using var output = new MemoryStream();
             await image.SaveAsync(output, encoder, cancellationToken);
 
@@ -139,7 +192,7 @@ public class LocalImageConverterService : ILocalImageConverterService
             _logger.LogInformation(
                 "Converted {InputBytes} bytes to {Format} ({OutputBytes} bytes) as {FileName}",
                 buffer.Length,
-                outputFormat,
+                settings.OutputFormat,
                 output.Length,
                 fileName);
 
@@ -148,7 +201,10 @@ public class LocalImageConverterService : ILocalImageConverterService
                 Success = true,
                 FileBytes = output.ToArray(),
                 ContentType = contentType,
-                FileName = fileName
+                FileName = fileName,
+                OriginalBytes = buffer.Length,
+                Width = image.Width,
+                Height = image.Height
             };
         }
         catch (UnknownImageFormatException)
@@ -169,6 +225,184 @@ public class LocalImageConverterService : ILocalImageConverterService
         {
             _logger.LogError(ex, "Local image conversion failed");
             return Fail(FailedMessage);
+        }
+    }
+
+    public string? ValidateBatch(IReadOnlyList<IFormFile>? files)
+    {
+        if (files is null || files.Count == 0)
+            return NoFilesMessage;
+
+        if (files.Count > _options.MaxBatchFiles)
+            return TooManyFilesMessage(_options.MaxBatchFiles);
+
+        long total = 0;
+        foreach (var file in files)
+        {
+            if (file.Length > 0)
+                total += file.Length;
+
+            if (total > _options.MaxBatchBytes)
+                return BatchTooLargeMessage(_options.MaxBatchBytes);
+        }
+
+        return null;
+    }
+
+    public async Task WriteBatchAsync(
+        IReadOnlyList<IFormFile> files,
+        ImageConvertSettings settings,
+        Stream destination,
+        CancellationToken cancellationToken = default)
+    {
+        var validationError = ValidateBatch(files);
+        if (validationError is not null)
+            throw new InvalidOperationException(validationError);
+
+        var errors = new List<string>();
+        var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var zip = new ZipArchive(destination, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var file in files)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var result = await ConvertAsync(file, settings, cancellationToken);
+                if (!result.Success || result.FileBytes.Length == 0)
+                {
+                    errors.Add($"{ErrorLabel(file.FileName)}: {result.ErrorMessage ?? FailedMessage}");
+                    continue;
+                }
+
+                var entryName = UniqueEntryName(usedNames, result.FileName);
+                var entry = zip.CreateEntry(entryName, CompressionLevel.NoCompression);
+                await using var entryStream = entry.Open();
+                await entryStream.WriteAsync(result.FileBytes, cancellationToken);
+            }
+
+            if (errors.Count > 0)
+            {
+                var entry = zip.CreateEntry(ErrorsEntryName, CompressionLevel.Optimal);
+                await using var entryStream = entry.Open();
+                var payload = Encoding.UTF8.GetBytes(string.Join('\n', errors) + "\n");
+                await entryStream.WriteAsync(payload, cancellationToken);
+            }
+        }
+
+        _logger.LogInformation(
+            "Batch converted {FileCount} files with {FailureCount} failures",
+            files.Count,
+            errors.Count);
+    }
+
+    /// <summary>
+    /// Auto-orient, then rotate, flip, and crop. Resize runs after this returns.
+    /// </summary>
+    private static string? ApplyTransforms(Image image, ImageConvertSettings settings)
+    {
+        image.Mutate(ctx => ctx.AutoOrient());
+        if (image.Metadata.ExifProfile is { } exif)
+            exif.SetValue(ExifTag.Orientation, (ushort)1);
+
+        if (settings.Rotate is int angle && angle != 0)
+        {
+            var mode = angle switch
+            {
+                90 => RotateMode.Rotate90,
+                180 => RotateMode.Rotate180,
+                270 => RotateMode.Rotate270,
+                _ => (RotateMode?)null
+            };
+            if (mode is null)
+                return RotateMessage;
+
+            image.Mutate(ctx => ctx.Rotate(mode.Value));
+        }
+
+        if (settings.FlipHorizontal)
+            image.Mutate(ctx => ctx.Flip(FlipMode.Horizontal));
+        if (settings.FlipVertical)
+            image.Mutate(ctx => ctx.Flip(FlipMode.Vertical));
+
+        return ApplyCrop(image, settings);
+    }
+
+    private static string? ApplyCrop(Image image, ImageConvertSettings settings)
+    {
+        var specified = 0;
+        if (settings.CropX.HasValue) specified++;
+        if (settings.CropY.HasValue) specified++;
+        if (settings.CropWidth.HasValue) specified++;
+        if (settings.CropHeight.HasValue) specified++;
+        if (specified == 0)
+            return null;
+        if (specified != 4)
+            return CropIncompleteMessage;
+
+        var x = settings.CropX!.Value;
+        var y = settings.CropY!.Value;
+        var width = settings.CropWidth!.Value;
+        var height = settings.CropHeight!.Value;
+        if (x < 0 || y < 0 || width < 1 || height < 1
+            || (long)x + width > image.Width
+            || (long)y + height > image.Height)
+            return CropBoundsMessage;
+
+        image.Mutate(ctx => ctx.Crop(new Rectangle(x, y, width, height)));
+        return null;
+    }
+
+    /// <summary>
+    /// Drops EXIF, IPTC, and XMP. An ICC profile stays on the image so the encoder can write it.
+    /// </summary>
+    private static void KeepIccOnly(Image image)
+    {
+        var icc = image.Metadata.IccProfile;
+        image.Metadata.ExifProfile = null;
+        image.Metadata.IptcProfile = null;
+        image.Metadata.XmpProfile = null;
+        image.Metadata.IccProfile = icc;
+    }
+
+    private static string FaviconDownloadName(string? uploadedFileName)
+    {
+        var pngName = OutputFileName.Create(uploadedFileName, ".png");
+        return pngName[..^4] + "-favicon.zip";
+    }
+
+    private static string ErrorLabel(string? fileName)
+    {
+        var leaf = (fileName ?? string.Empty).Replace('\\', '/');
+        var slash = leaf.LastIndexOf('/');
+        if (slash >= 0)
+            leaf = leaf[(slash + 1)..];
+
+        var buffer = new char[Math.Min(leaf.Length, 120)];
+        var length = 0;
+        foreach (var c in leaf)
+        {
+            if (length == buffer.Length)
+                break;
+            if (c is '\r' or '\n' or '\0')
+                continue;
+            buffer[length++] = c;
+        }
+
+        var cleaned = new string(buffer, 0, length).Trim();
+        return cleaned.Length == 0 ? "upload" : cleaned;
+    }
+
+    private static string UniqueEntryName(HashSet<string> used, string fileName)
+    {
+        if (used.Add(fileName))
+            return fileName;
+
+        var extension = Path.GetExtension(fileName);
+        var baseName = Path.GetFileNameWithoutExtension(fileName);
+        for (var i = 2; ; i++)
+        {
+            var candidate = $"{baseName}-{i}{extension}";
+            if (used.Add(candidate))
+                return candidate;
         }
     }
 
@@ -244,17 +478,41 @@ public class LocalImageConverterService : ILocalImageConverterService
         };
 
     private static (IImageEncoder encoder, string contentType, string extension) GetEncoder(
-        ImageOutputFormat format, int jpegQuality)
+        ImageConvertSettings settings)
     {
-        return format switch
+        return settings.OutputFormat switch
         {
             ImageOutputFormat.Png => (new PngEncoder(), "image/png", ".png"),
-            ImageOutputFormat.Jpeg => (new JpegEncoder { Quality = Math.Clamp(jpegQuality, 1, 100) },
+            ImageOutputFormat.Jpeg => (new JpegEncoder { Quality = settings.ResolveJpegQuality() },
                 "image/jpeg", ".jpg"),
-            ImageOutputFormat.Webp => (new WebpEncoder(), "image/webp", ".webp"),
+            ImageOutputFormat.Webp => (CreateWebpEncoder(settings), "image/webp", ".webp"),
             ImageOutputFormat.Bmp => (new BmpEncoder(), "image/bmp", ".bmp"),
             ImageOutputFormat.Tiff => (new TiffEncoder(), "image/tiff", ".tiff"),
-            _ => throw new ArgumentOutOfRangeException(nameof(format), format, "Unsupported output format.")
+            ImageOutputFormat.Gif => (new GifEncoder(), "image/gif", ".gif"),
+            ImageOutputFormat.Tga => (new TgaEncoder(), "image/tga", ".tga"),
+            ImageOutputFormat.Qoi => (new QoiEncoder(), "image/qoi", ".qoi"),
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(settings), settings.OutputFormat, "Unsupported output format.")
+        };
+    }
+
+    /// <summary>
+    /// Omitting both <c>quality</c> and <c>lossless</c> keeps <see cref="WebpEncoder"/> defaults,
+    /// which is what older clients already received. An explicit quality forces a lossy encode
+    /// so the value is applied even when the image has an alpha channel.
+    /// </summary>
+    private static WebpEncoder CreateWebpEncoder(ImageConvertSettings settings)
+    {
+        if (!settings.Lossless && settings.Quality is null)
+            return new WebpEncoder();
+
+        if (settings.Quality is null)
+            return new WebpEncoder { FileFormat = WebpFileFormatType.Lossless };
+
+        return new WebpEncoder
+        {
+            Quality = settings.ResolveWebpQuality(),
+            FileFormat = settings.Lossless ? WebpFileFormatType.Lossless : WebpFileFormatType.Lossy
         };
     }
 }

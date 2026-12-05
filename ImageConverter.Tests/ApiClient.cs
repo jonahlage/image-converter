@@ -20,6 +20,25 @@ internal static class ApiClient
         return await client.PostAsync(path, content);
     }
 
+    public static async Task<HttpResponseMessage> ConvertBatchAsync(
+        HttpClient client,
+        IEnumerable<(byte[] Bytes, string FileName)> files,
+        string? query = null)
+    {
+        using var content = new MultipartFormDataContent();
+        foreach (var (bytes, fileName) in files)
+        {
+            var file = new ByteArrayContent(bytes);
+            file.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+            content.Add(file, "files", fileName);
+        }
+
+        var path = string.IsNullOrEmpty(query)
+            ? "/image-converter/local/convert/batch"
+            : "/image-converter/local/convert/batch?" + query;
+        return await client.PostAsync(path, content);
+    }
+
     public static async Task<string?> AllowOriginAsync(HttpClient client, string origin)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, "/health");
