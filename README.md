@@ -1,6 +1,6 @@
 # Image Converter
 
-A .NET 8 REST API and a TypeScript frontend that convert images between PNG, JPEG, WebP, BMP, and TIFF, with optional resize and JPEG quality.
+A .NET 10 REST API and a TypeScript frontend that convert images between PNG, JPEG, WebP, BMP, and TIFF, with optional resize and JPEG quality.
 
 ## Live demo
 
@@ -12,8 +12,8 @@ The API allows the Pages origin `https://jonahlage.github.io`. Railway routes th
 
 ## Prerequisites
 
-- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
-- [Node.js](https://nodejs.org/) 18 or newer (the frontend)
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
+- [Node.js](https://nodejs.org/) 26 (the frontend)
 - Docker, if you want to build the container image
 
 ## Run locally
