@@ -5,10 +5,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <!-- 3.1.12 is the last release without the build-time Six Labors license check.
-         3.2.0 and later fail Release builds when this project references ImageSharp directly
-         and no license key is configured. See the README for the licensing tradeoff. -->
-    <PackageReference Include="SixLabors.ImageSharp" Version="3.1.12" />
+    <PackageReference Include="SixLabors.ImageSharp" Version="3.2.1" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
   <ItemGroup>
