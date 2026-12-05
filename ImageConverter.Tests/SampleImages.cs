@@ -44,6 +44,35 @@ internal static class SampleImages
         return stream.ToArray();
     }
 
+    public static readonly Rgba32 Mark = new(255, 0, 0, 255);
+    public static readonly Rgba32 Background = new(10, 20, 30, 255);
+
+    public static byte[] MarkedPng(int width, int height, int markX, int markY)
+    {
+        using var image = new Image<Rgba32>(width, height, Background);
+        image[markX, markY] = Mark;
+        using var stream = new MemoryStream();
+        image.SaveAsPng(stream);
+        return stream.ToArray();
+    }
+
+    /// <summary>
+    /// 20×10 PNG whose EXIF orientation is 6 (rotate 90° clockwise for display).
+    /// The red pixel is stored at (0, 0).
+    /// </summary>
+    public static byte[] OrientedPng()
+    {
+        using var image = new Image<Rgba32>(20, 10, Background);
+        image[0, 0] = Mark;
+        var exif = new ExifProfile();
+        exif.SetValue(ExifTag.Orientation, (ushort)6);
+        exif.SetValue(ExifTag.Software, SecretSoftware);
+        image.Metadata.ExifProfile = exif;
+        using var stream = new MemoryStream();
+        image.SaveAsPng(stream);
+        return stream.ToArray();
+    }
+
     public const string SecretSoftware = "secret-software";
     public const string SecretCaption = "secret-caption";
     public const string SecretTitle = "secret-title";

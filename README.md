@@ -81,7 +81,11 @@ Multipart form field `file`, plus query parameters:
 | `quality` | JPEG and WebP quality, clamped to 1–100. Overrides `jpegQuality` for JPEG. The demo sends `85`. | omitted |
 | `lossless` | WebP only. `true` writes a lossless WebP. | `false` |
 | `stripMetadata` | Remove EXIF (including GPS), IPTC, and XMP. The ICC color profile is kept. | `true` |
-| `resizeWidth` | Optional width in pixels | none |
+| `rotate` | Clockwise rotation applied after EXIF auto-orient. `0`, `90`, `180`, or `270`. | none |
+| `flipHorizontal` | Flip left-right after rotation. | `false` |
+| `flipVertical` | Flip top-bottom after the horizontal flip. | `false` |
+| `cropX`, `cropY`, `cropWidth`, `cropHeight` | Crop rectangle in pixels after orient, rotate, and flip. All four are required together and must lie inside the image. | none |
+| `resizeWidth` | Optional width in pixels, applied after the crop | none |
 | `resizeHeight` | Optional height in pixels | none |
 
 When `quality` and `lossless` are both omitted, JPEG still uses `jpegQuality` (default 90) and WebP still uses the previous encoder defaults. Passing `quality` forces a lossy WebP at that quality. `lossless=true` forces a lossless WebP. The demo's quality slider starts at 85 and is shown only for JPEG and WebP; the lossless checkbox is shown only for WebP.
@@ -89,6 +93,8 @@ When `quality` and `lossless` are both omitted, JPEG still uses `jpegQuality` (d
 When both resize dimensions are set, the image is fitted inside that box and the aspect ratio is kept. When only one is set, the other side follows the aspect ratio. Animated images are converted from the first frame.
 
 `stripMetadata` defaults to `true` even when the parameter is omitted, which is a deliberate change from the previous decoder setting that skipped every metadata block. EXIF (including GPS), IPTC, and XMP are removed. An ICC profile on the source is copied to the output. `stripMetadata=false` keeps EXIF, IPTC, XMP, and ICC. The demo checkbox starts checked.
+
+Every image is auto-oriented from its EXIF orientation before anything else, so crop coordinates match the upright picture. The order is auto-orient, then `rotate`, then `flipHorizontal`, then `flipVertical`, then the crop, then resize. `rotate` values other than 0, 90, 180, and 270 are rejected. A partial crop, or one that leaves the image, is rejected. The demo draws the same order on the original preview: drag a rectangle to set the crop.
 
 Success returns the converted bytes with a `Content-Type` and a sanitized file name. The response also carries the size comparison:
 

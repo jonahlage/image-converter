@@ -128,6 +128,8 @@
     .btn-primary { background: #6366f1; color: #fff; }
     .btn-success { background: #10b981; color: #fff; }
     .btn-ghost { background: #27272a; color: #a1a1aa; }
+    .btn[aria-pressed="true"] { background: #312e81; color: #e0e7ff; }
+    .crop-info { font-size: 0.8rem; color: #a1a1aa; }
 
     .preview-grid {
       display: grid;
@@ -164,12 +166,15 @@
       padding: 1rem;
       background: repeating-conic-gradient(#1a1a1f 0% 25%, #16161b 0% 50%) 50% / 20px 20px;
     }
-    .preview-body img {
+    .preview-body img,
+    .preview-body canvas {
       max-width: 100%;
       max-height: 350px;
       border-radius: 4px;
-      display: none;
     }
+    .preview-body img { display: none; }
+    .preview-body canvas { cursor: crosshair; touch-action: none; }
+    .preview-body canvas[hidden] { display: none; }
     .placeholder {
       display: flex;
       flex-direction: column;
@@ -278,10 +283,19 @@
     <button id="clearBtn" class="btn btn-ghost">Clear</button>
   </div>
 
+  <div class="controls">
+    <button type="button" id="rotateBtn" class="btn btn-ghost">Rotation: 0°</button>
+    <button type="button" id="flipHorizontalBtn" class="btn btn-ghost" aria-pressed="false">Flip horizontal</button>
+    <button type="button" id="flipVerticalBtn" class="btn btn-ghost" aria-pressed="false">Flip vertical</button>
+    <button type="button" id="clearCropBtn" class="btn btn-ghost">Clear crop</button>
+    <span id="cropInfo" class="crop-info">Drag on the original preview to crop</span>
+  </div>
+
   <div class="preview-grid">
     <div class="preview-card">
       <div class="preview-header">Original</div>
       <div class="preview-body">
+        <canvas id="originalCanvas" hidden></canvas>
         <img id="originalImage" alt="Original" />
         <div id="originalPlaceholder" class="placeholder">
           <span class="placeholder-icon">📷</span>

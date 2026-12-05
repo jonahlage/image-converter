@@ -15,6 +15,7 @@ using SixLabors.ImageSharp.Formats.Png;
 using SixLabors.ImageSharp.Formats.Tiff;
 using SixLabors.ImageSharp.Formats.Webp;
 using SixLabors.ImageSharp.Memory;
+using SixLabors.ImageSharp.Metadata.Profiles.Exif;
 using SixLabors.ImageSharp.Processing;
 
 namespace ImageConverter.Service.Services;
@@ -44,6 +45,9 @@ public class LocalImageConverterService : ILocalImageConverterService
     public const string DimensionsMessage = "Image dimensions exceed the maximum allowed size.";
     public const string ResizePositiveMessage = "Resize dimensions must be positive.";
     public const string ResizeTooLargeMessage = "Resize target exceeds the maximum allowed size.";
+    public const string RotateMessage = "Rotate must be 90, 180, or 270.";
+    public const string CropIncompleteMessage = "Crop requires x, y, width, and height.";
+    public const string CropBoundsMessage = "Crop rectangle is outside the image.";
     public const string MemoryMessage = "The image exceeds the memory limit.";
     public const string FailedMessage = "Conversion failed.";
     public const string NoFilesMessage = "No files uploaded.";
@@ -109,15 +113,6 @@ public class LocalImageConverterService : ILocalImageConverterService
             if (!Fits(info.Width, info.Height, _options.MaxSourceDimension, _options.MaxSourcePixels))
                 return Fail(DimensionsMessage);
 
-            var resizing = settings.ResizeWidth.HasValue || settings.ResizeHeight.HasValue;
-            if (settings.ResizeWidth.HasValue != settings.ResizeHeight.HasValue)
-            {
-                var (predictedWidth, predictedHeight) = PredictOneSided(
-                    info.Width, info.Height, settings.ResizeWidth, settings.ResizeHeight);
-                if (!Fits(predictedWidth, predictedHeight, _options.MaxResizeDimension, _options.MaxResizePixels))
-                    return Fail(ResizeTooLargeMessage);
-            }
-
             buffer.Position = 0;
             var loadOptions = new DecoderOptions
             {
@@ -127,8 +122,20 @@ public class LocalImageConverterService : ILocalImageConverterService
             };
             using var image = await Image.LoadAsync(loadOptions, buffer, cancellationToken);
 
-            if (resizing)
+            var transformError = ApplyTransforms(image, settings);
+            if (transformError is not null)
+                return Fail(transformError);
+
+            if (settings.ResizeWidth.HasValue || settings.ResizeHeight.HasValue)
             {
+                if (settings.ResizeWidth.HasValue != settings.ResizeHeight.HasValue)
+                {
+                    var (predictedWidth, predictedHeight) = PredictOneSided(
+                        image.Width, image.Height, settings.ResizeWidth, settings.ResizeHeight);
+                    if (!Fits(predictedWidth, predictedHeight, _options.MaxResizeDimension, _options.MaxResizePixels))
+                        return Fail(ResizeTooLargeMessage);
+                }
+
                 image.Mutate(ctx =>
                 {
                     if (settings.ResizeWidth is int width && settings.ResizeHeight is int height)
@@ -260,6 +267,63 @@ public class LocalImageConverterService : ILocalImageConverterService
             "Batch converted {FileCount} files with {FailureCount} failures",
             files.Count,
             errors.Count);
+    }
+
+    /// <summary>
+    /// Auto-orient, then rotate, flip, and crop. Resize runs after this returns.
+    /// </summary>
+    private static string? ApplyTransforms(Image image, ImageConvertSettings settings)
+    {
+        image.Mutate(ctx => ctx.AutoOrient());
+        if (image.Metadata.ExifProfile is { } exif)
+            exif.SetValue(ExifTag.Orientation, (ushort)1);
+
+        if (settings.Rotate is int angle && angle != 0)
+        {
+            var mode = angle switch
+            {
+                90 => RotateMode.Rotate90,
+                180 => RotateMode.Rotate180,
+                270 => RotateMode.Rotate270,
+                _ => (RotateMode?)null
+            };
+            if (mode is null)
+                return RotateMessage;
+
+            image.Mutate(ctx => ctx.Rotate(mode.Value));
+        }
+
+        if (settings.FlipHorizontal)
+            image.Mutate(ctx => ctx.Flip(FlipMode.Horizontal));
+        if (settings.FlipVertical)
+            image.Mutate(ctx => ctx.Flip(FlipMode.Vertical));
+
+        return ApplyCrop(image, settings);
+    }
+
+    private static string? ApplyCrop(Image image, ImageConvertSettings settings)
+    {
+        var specified = 0;
+        if (settings.CropX.HasValue) specified++;
+        if (settings.CropY.HasValue) specified++;
+        if (settings.CropWidth.HasValue) specified++;
+        if (settings.CropHeight.HasValue) specified++;
+        if (specified == 0)
+            return null;
+        if (specified != 4)
+            return CropIncompleteMessage;
+
+        var x = settings.CropX!.Value;
+        var y = settings.CropY!.Value;
+        var width = settings.CropWidth!.Value;
+        var height = settings.CropHeight!.Value;
+        if (x < 0 || y < 0 || width < 1 || height < 1
+            || (long)x + width > image.Width
+            || (long)y + height > image.Height)
+            return CropBoundsMessage;
+
+        image.Mutate(ctx => ctx.Crop(new Rectangle(x, y, width, height)));
+        return null;
     }
 
     /// <summary>

@@ -34,13 +34,23 @@ public class ImageConverterController : ControllerBase
         [FromQuery] int? quality = null,
         [FromQuery] bool lossless = false,
         [FromQuery] bool stripMetadata = true,
+        [FromQuery] int? rotate = null,
+        [FromQuery] bool flipHorizontal = false,
+        [FromQuery] bool flipVertical = false,
+        [FromQuery] int? cropX = null,
+        [FromQuery] int? cropY = null,
+        [FromQuery] int? cropWidth = null,
+        [FromQuery] int? cropHeight = null,
         [FromQuery] int? resizeWidth = null,
         [FromQuery] int? resizeHeight = null,
         CancellationToken cancellationToken = default)
     {
         var result = await _localService.ConvertAsync(
             file,
-            CreateSettings(outputFormat, jpegQuality, quality, lossless, stripMetadata, resizeWidth, resizeHeight),
+            CreateSettings(
+                outputFormat, jpegQuality, quality, lossless, stripMetadata,
+                rotate, flipHorizontal, flipVertical, cropX, cropY, cropWidth, cropHeight,
+                resizeWidth, resizeHeight),
             cancellationToken);
 
         if (!result.Success || result.FileBytes.Length == 0)
@@ -65,6 +75,13 @@ public class ImageConverterController : ControllerBase
         [FromQuery] int? quality = null,
         [FromQuery] bool lossless = false,
         [FromQuery] bool stripMetadata = true,
+        [FromQuery] int? rotate = null,
+        [FromQuery] bool flipHorizontal = false,
+        [FromQuery] bool flipVertical = false,
+        [FromQuery] int? cropX = null,
+        [FromQuery] int? cropY = null,
+        [FromQuery] int? cropWidth = null,
+        [FromQuery] int? cropHeight = null,
         [FromQuery] int? resizeWidth = null,
         [FromQuery] int? resizeHeight = null,
         CancellationToken cancellationToken = default)
@@ -76,7 +93,9 @@ public class ImageConverterController : ControllerBase
             return BadRequest(new { error });
 
         var settings = CreateSettings(
-            outputFormat, jpegQuality, quality, lossless, stripMetadata, resizeWidth, resizeHeight);
+            outputFormat, jpegQuality, quality, lossless, stripMetadata,
+            rotate, flipHorizontal, flipVertical, cropX, cropY, cropWidth, cropHeight,
+            resizeWidth, resizeHeight);
         var batch = form.Files;
         return new BatchZipResult((stream, token) =>
             _localService.WriteBatchAsync(batch, settings, stream, token));
@@ -88,6 +107,13 @@ public class ImageConverterController : ControllerBase
         int? quality,
         bool lossless,
         bool stripMetadata,
+        int? rotate,
+        bool flipHorizontal,
+        bool flipVertical,
+        int? cropX,
+        int? cropY,
+        int? cropWidth,
+        int? cropHeight,
         int? resizeWidth,
         int? resizeHeight) =>
         new()
@@ -97,6 +123,13 @@ public class ImageConverterController : ControllerBase
             Quality = quality,
             Lossless = lossless,
             StripMetadata = stripMetadata,
+            Rotate = rotate,
+            FlipHorizontal = flipHorizontal,
+            FlipVertical = flipVertical,
+            CropX = cropX,
+            CropY = cropY,
+            CropWidth = cropWidth,
+            CropHeight = cropHeight,
             ResizeWidth = resizeWidth,
             ResizeHeight = resizeHeight
         };

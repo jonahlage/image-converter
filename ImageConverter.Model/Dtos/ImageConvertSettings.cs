@@ -38,6 +38,21 @@ public sealed class ImageConvertSettings
 
     public int? ResizeHeight { get; init; }
 
+    /// <summary>Clockwise degrees after auto-orient. Null or 0 leaves the image unrotated. Allowed: 90, 180, 270.</summary>
+    public int? Rotate { get; init; }
+
+    public bool FlipHorizontal { get; init; }
+
+    public bool FlipVertical { get; init; }
+
+    public int? CropX { get; init; }
+
+    public int? CropY { get; init; }
+
+    public int? CropWidth { get; init; }
+
+    public int? CropHeight { get; init; }
+
     public int ResolveJpegQuality() => Math.Clamp(Quality ?? JpegQuality, 1, 100);
 
     public int ResolveWebpQuality() => Math.Clamp(Quality ?? 75, 1, 100);

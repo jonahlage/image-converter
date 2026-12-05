@@ -9,7 +9,16 @@ const state = {
     convertedFileName: null,
     isConverting: false,
     conversionTimeMs: null,
+    rotate: 0,
+    flipHorizontal: false,
+    flipVertical: false,
+    crop: null,
+    sourceImage: null,
+    previewScale: 1,
+    orientedWidth: 0,
+    orientedHeight: 0,
 };
+let dragStart = null;
 function $(id) {
     return document.getElementById(id);
 }
@@ -60,6 +69,56 @@ function init() {
         void downloadAll();
     });
     clearBtn.addEventListener("click", clear);
+    $("rotateBtn").addEventListener("click", () => {
+        state.rotate = ((state.rotate + 90) % 360);
+        state.crop = null;
+        syncTransformControls();
+        renderOriginal();
+    });
+    $("flipHorizontalBtn").addEventListener("click", () => {
+        state.flipHorizontal = !state.flipHorizontal;
+        state.crop = null;
+        syncTransformControls();
+        renderOriginal();
+    });
+    $("flipVerticalBtn").addEventListener("click", () => {
+        state.flipVertical = !state.flipVertical;
+        state.crop = null;
+        syncTransformControls();
+        renderOriginal();
+    });
+    $("clearCropBtn").addEventListener("click", () => {
+        state.crop = null;
+        renderOriginal();
+        updateCropInfo();
+    });
+    const canvas = $("originalCanvas");
+    canvas.addEventListener("pointerdown", (event) => {
+        if (!state.sourceImage)
+            return;
+        canvas.setPointerCapture(event.pointerId);
+        dragStart = canvasPoint(canvas, event);
+    });
+    canvas.addEventListener("pointermove", (event) => {
+        if (!dragStart)
+            return;
+        state.crop = cropFromDrag(dragStart, canvasPoint(canvas, event));
+        renderOriginal();
+        updateCropInfo();
+    });
+    const finishDrag = (event) => {
+        if (!dragStart)
+            return;
+        state.crop = cropFromDrag(dragStart, canvasPoint(canvas, event));
+        dragStart = null;
+        renderOriginal();
+        updateCropInfo();
+    };
+    canvas.addEventListener("pointerup", finishDrag);
+    canvas.addEventListener("pointercancel", () => {
+        dragStart = null;
+    });
+    syncTransformControls();
 }
 function usesQuality(format) {
     return format === "1" || format === "2";
@@ -86,6 +145,18 @@ function buildQuery() {
     const resizeWidth = $("widthInput").value;
     const resizeHeight = $("heightInput").value;
     params.set("stripMetadata", $("stripMetadataInput").checked ? "true" : "false");
+    if (state.rotate)
+        params.set("rotate", String(state.rotate));
+    if (state.flipHorizontal)
+        params.set("flipHorizontal", "true");
+    if (state.flipVertical)
+        params.set("flipVertical", "true");
+    if (state.crop) {
+        params.set("cropX", String(state.crop.x));
+        params.set("cropY", String(state.crop.y));
+        params.set("cropWidth", String(state.crop.width));
+        params.set("cropHeight", String(state.crop.height));
+    }
     if (resizeWidth)
         params.set("resizeWidth", resizeWidth);
     if (resizeHeight)
@@ -163,16 +234,36 @@ function showActiveFile() {
         URL.revokeObjectURL(state.originalPreviewUrl);
     if (state.convertedBlobUrl)
         URL.revokeObjectURL(state.convertedBlobUrl);
-    state.originalPreviewUrl = URL.createObjectURL(file);
+    const previewUrl = URL.createObjectURL(file);
+    state.originalPreviewUrl = previewUrl;
     state.convertedBlobUrl = null;
     state.convertedFileName = null;
     state.conversionTimeMs = null;
-    const origImg = $("originalImage");
-    origImg.src = state.originalPreviewUrl;
-    origImg.style.display = "block";
-    $("originalPlaceholder").style.display = "none";
+    state.crop = null;
+    state.sourceImage = null;
+    $("originalCanvas").hidden = true;
+    $("originalImage").style.display = "none";
+    updateCropInfo();
     const ext = file.name.split(".").pop()?.toUpperCase() || "?";
     $("originalInfo").textContent = `${file.name} — ${ext} — ${formatBytes(file.size)}`;
+    const image = new Image();
+    image.onload = () => {
+        if (state.originalPreviewUrl !== previewUrl)
+            return;
+        state.sourceImage = image;
+        $("originalPlaceholder").style.display = "none";
+        renderOriginal();
+        $("originalInfo").textContent =
+            `${file.name} — ${image.naturalWidth}×${image.naturalHeight} — ${formatBytes(file.size)}`;
+    };
+    image.onerror = () => {
+        if (state.originalPreviewUrl !== previewUrl)
+            return;
+        state.sourceImage = null;
+        $("originalCanvas").hidden = true;
+        $("originalPlaceholder").style.display = "flex";
+    };
+    image.src = previewUrl;
     $("convertedImage").style.display = "none";
     $("convertedPlaceholder").style.display = "flex";
     $("convertedPlaceholder").innerHTML =
@@ -341,6 +432,15 @@ function clear() {
     state.convertedBlobUrl = null;
     state.convertedFileName = null;
     state.conversionTimeMs = null;
+    state.rotate = 0;
+    state.flipHorizontal = false;
+    state.flipVertical = false;
+    state.crop = null;
+    state.sourceImage = null;
+    dragStart = null;
+    syncTransformControls();
+    updateCropInfo();
+    $("originalCanvas").hidden = true;
     $("originalImage").style.display = "none";
     $("originalPlaceholder").style.display = "flex";
     $("originalInfo").textContent = "No file selected";
@@ -357,6 +457,86 @@ function clear() {
     $("fileInput").value = "";
     $("status").textContent = "Upload an image to get started";
     $("status").className = "status info";
+}
+function syncTransformControls() {
+    $("rotateBtn").textContent = `Rotation: ${state.rotate}°`;
+    $("flipHorizontalBtn").setAttribute("aria-pressed", state.flipHorizontal ? "true" : "false");
+    $("flipVerticalBtn").setAttribute("aria-pressed", state.flipVertical ? "true" : "false");
+    updateCropInfo();
+}
+function updateCropInfo() {
+    const info = $("cropInfo");
+    info.textContent = state.crop
+        ? `Crop ${state.crop.x}, ${state.crop.y} · ${state.crop.width}×${state.crop.height}`
+        : "Drag on the original preview to crop";
+}
+function renderOriginal() {
+    const canvas = $("originalCanvas");
+    const image = state.sourceImage;
+    if (!image) {
+        canvas.hidden = true;
+        return;
+    }
+    const srcW = image.naturalWidth;
+    const srcH = image.naturalHeight;
+    const swapped = state.rotate === 90 || state.rotate === 270;
+    const destW = swapped ? srcH : srcW;
+    const destH = swapped ? srcW : srcH;
+    state.orientedWidth = destW;
+    state.orientedHeight = destH;
+    const scale = Math.min(460 / destW, 350 / destH, 1);
+    state.previewScale = scale;
+    canvas.width = Math.max(1, Math.round(destW * scale));
+    canvas.height = Math.max(1, Math.round(destH * scale));
+    canvas.hidden = false;
+    const ctx = canvas.getContext("2d");
+    if (!ctx)
+        return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.save();
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.scale(state.flipHorizontal ? -1 : 1, state.flipVertical ? -1 : 1);
+    ctx.rotate((state.rotate * Math.PI) / 180);
+    ctx.drawImage(image, -(srcW * scale) / 2, -(srcH * scale) / 2, srcW * scale, srcH * scale);
+    ctx.restore();
+    if (!state.crop)
+        return;
+    const x = state.crop.x * scale;
+    const y = state.crop.y * scale;
+    const w = state.crop.width * scale;
+    const h = state.crop.height * scale;
+    ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
+    ctx.fillRect(0, 0, canvas.width, y);
+    ctx.fillRect(0, y, x, h);
+    ctx.fillRect(x + w, y, Math.max(0, canvas.width - x - w), h);
+    ctx.fillRect(0, y + h, canvas.width, Math.max(0, canvas.height - y - h));
+    ctx.strokeStyle = "#a5b4fc";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x + 1, y + 1, Math.max(0, w - 2), Math.max(0, h - 2));
+}
+function canvasPoint(canvas, event) {
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = rect.width > 0 ? canvas.width / rect.width : 1;
+    const scaleY = rect.height > 0 ? canvas.height / rect.height : 1;
+    return {
+        x: (event.clientX - rect.left) * scaleX,
+        y: (event.clientY - rect.top) * scaleY,
+    };
+}
+function cropFromDrag(start, end) {
+    const scale = state.previewScale || 1;
+    const x0 = clamp(Math.round(Math.min(start.x, end.x) / scale), 0, state.orientedWidth);
+    const y0 = clamp(Math.round(Math.min(start.y, end.y) / scale), 0, state.orientedHeight);
+    const x1 = clamp(Math.round(Math.max(start.x, end.x) / scale), 0, state.orientedWidth);
+    const y1 = clamp(Math.round(Math.max(start.y, end.y) / scale), 0, state.orientedHeight);
+    const width = x1 - x0;
+    const height = y1 - y0;
+    if (width < 1 || height < 1)
+        return null;
+    return { x: x0, y: y0, width, height };
+}
+function clamp(value, min, max) {
+    return Math.min(max, Math.max(min, value));
 }
 document.addEventListener("DOMContentLoaded", init);
 //# sourceMappingURL=app.js.map
