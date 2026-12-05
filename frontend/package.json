@@ -7,6 +7,6 @@
     "start": "npx tsc && npx serve -l 3000"
   },
   "dependencies": {
-    "typescript": "^5.3.0"
+    "typescript": "^7.0.2"
   }
 }
