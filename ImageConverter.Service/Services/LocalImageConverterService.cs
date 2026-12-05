@@ -1,7 +1,10 @@
+using System.Buffers;
 using ImageConverter.Model.Dtos;
 using ImageConverter.Model.Enums;
+using ImageConverter.Service.Options;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Bmp;
@@ -9,6 +12,7 @@ using SixLabors.ImageSharp.Formats.Jpeg;
 using SixLabors.ImageSharp.Formats.Png;
 using SixLabors.ImageSharp.Formats.Tiff;
 using SixLabors.ImageSharp.Formats.Webp;
+using SixLabors.ImageSharp.Memory;
 using SixLabors.ImageSharp.Processing;
 
 namespace ImageConverter.Service.Services;
@@ -16,88 +20,228 @@ namespace ImageConverter.Service.Services;
 public interface ILocalImageConverterService
 {
     Task<LocalConvertResponseDto> ConvertAsync(
-        IFormFile file,
+        IFormFile? file,
         ImageOutputFormat outputFormat,
         int jpegQuality = 90,
         int? resizeWidth = null,
-        int? resizeHeight = null);
+        int? resizeHeight = null,
+        CancellationToken cancellationToken = default);
 }
 
 public class LocalImageConverterService : ILocalImageConverterService
 {
-    private readonly ILogger<LocalImageConverterService> _logger;
+    public const string NoFileMessage = "No file uploaded.";
+    public const string TooLargeMessage = "The upload exceeds the maximum allowed size.";
+    public const string UnrecognizedMessage = "The uploaded file is not a recognized image format.";
+    public const string UndecodableMessage = "The image could not be decoded.";
+    public const string DimensionsMessage = "Image dimensions exceed the maximum allowed size.";
+    public const string ResizePositiveMessage = "Resize dimensions must be positive.";
+    public const string ResizeTooLargeMessage = "Resize target exceeds the maximum allowed size.";
+    public const string MemoryMessage = "The image exceeds the memory limit.";
+    public const string FailedMessage = "Conversion failed.";
 
-    public LocalImageConverterService(ILogger<LocalImageConverterService> logger)
+    private readonly ILogger<LocalImageConverterService> _logger;
+    private readonly ImageConversionOptions _options;
+    private readonly Configuration _configuration;
+
+    public LocalImageConverterService(
+        ILogger<LocalImageConverterService> logger,
+        IOptions<ImageConversionOptions> options,
+        Configuration configuration)
     {
         _logger = logger;
+        _options = options.Value;
+        _configuration = configuration;
     }
 
     public async Task<LocalConvertResponseDto> ConvertAsync(
-        IFormFile file,
+        IFormFile? file,
         ImageOutputFormat outputFormat,
         int jpegQuality = 90,
         int? resizeWidth = null,
-        int? resizeHeight = null)
+        int? resizeHeight = null,
+        CancellationToken cancellationToken = default)
     {
+        if (file is null || file.Length <= 0)
+            return Fail(NoFileMessage);
+
+        if (file.Length > _options.MaxUploadBytes)
+            return Fail(TooLargeMessage);
+
+        var resizeError = ValidateRequestedResize(resizeWidth, resizeHeight);
+        if (resizeError is not null)
+            return Fail(resizeError);
+
         try
         {
-            using var inputStream = new MemoryStream();
-            await file.CopyToAsync(inputStream);
-            inputStream.Position = 0;
+            await using var source = file.OpenReadStream();
+            using var buffer = new MemoryStream();
+            if (!await CopyWithinLimitAsync(source, buffer, _options.MaxUploadBytes, cancellationToken))
+                return Fail(TooLargeMessage);
 
-            using var image = await Image.LoadAsync(inputStream);
-
-            if (resizeWidth.HasValue || resizeHeight.HasValue)
+            buffer.Position = 0;
+            var decoderOptions = new DecoderOptions
             {
-                var w = resizeWidth ?? 0;
-                var h = resizeHeight ?? 0;
+                Configuration = _configuration,
+                MaxFrames = 1,
+                SkipMetadata = true
+            };
 
-                image.Mutate(ctx => ctx.Resize(new ResizeOptions
+            var info = await Image.IdentifyAsync(decoderOptions, buffer, cancellationToken);
+            if (info is null)
+                return Fail(UnrecognizedMessage);
+
+            if (info.Width <= 0 || info.Height <= 0)
+                return Fail(UndecodableMessage);
+
+            if (!Fits(info.Width, info.Height, _options.MaxSourceDimension, _options.MaxSourcePixels))
+                return Fail(DimensionsMessage);
+
+            var resizing = resizeWidth.HasValue || resizeHeight.HasValue;
+            if (resizeWidth.HasValue != resizeHeight.HasValue)
+            {
+                var (predictedWidth, predictedHeight) = PredictOneSided(
+                    info.Width, info.Height, resizeWidth, resizeHeight);
+                if (!Fits(predictedWidth, predictedHeight, _options.MaxResizeDimension, _options.MaxResizePixels))
+                    return Fail(ResizeTooLargeMessage);
+            }
+
+            buffer.Position = 0;
+            using var image = await Image.LoadAsync(decoderOptions, buffer, cancellationToken);
+
+            if (resizing)
+            {
+                image.Mutate(ctx =>
                 {
-                    Size = new Size(w, h),
-                    Mode = ResizeMode.Max
-                }));
+                    if (resizeWidth is int width && resizeHeight is int height)
+                    {
+                        ctx.Resize(new ResizeOptions
+                        {
+                            Size = new Size(width, height),
+                            Mode = ResizeMode.Max
+                        });
+                    }
+                    else
+                    {
+                        ctx.Resize(resizeWidth ?? 0, resizeHeight ?? 0);
+                    }
+                });
 
-                _logger.LogInformation("Resized image to {Width}x{Height}", image.Width, image.Height);
+                if (!Fits(image.Width, image.Height, _options.MaxResizeDimension, _options.MaxResizePixels))
+                    return Fail(ResizeTooLargeMessage);
             }
 
             var (encoder, contentType, extension) = GetEncoder(outputFormat, jpegQuality);
+            using var output = new MemoryStream();
+            await image.SaveAsync(output, encoder, cancellationToken);
 
-            using var outputStream = new MemoryStream();
-            await image.SaveAsync(outputStream, encoder);
-
-            var originalName = Path.GetFileNameWithoutExtension(file.FileName);
-
+            var fileName = OutputFileName.Create(file.FileName, extension);
             _logger.LogInformation(
-                "Local conversion complete: {OriginalFile} → {Format} ({Bytes} bytes)",
-                file.FileName, outputFormat, outputStream.Length);
+                "Converted {InputBytes} bytes to {Format} ({OutputBytes} bytes) as {FileName}",
+                buffer.Length,
+                outputFormat,
+                output.Length,
+                fileName);
 
             return new LocalConvertResponseDto
             {
                 Success = true,
-                FileBytes = outputStream.ToArray(),
+                FileBytes = output.ToArray(),
                 ContentType = contentType,
-                FileName = $"{originalName}{extension}"
+                FileName = fileName
             };
         }
         catch (UnknownImageFormatException)
         {
-            return new LocalConvertResponseDto
-            {
-                Success = false,
-                ErrorMessage = "The uploaded file is not a recognized image format."
-            };
+            return Fail(UnrecognizedMessage);
         }
-        catch (Exception ex)
+        catch (ImageFormatException ex)
+        {
+            _logger.LogWarning(ex, "Rejected an image that could not be decoded");
+            return Fail(UndecodableMessage);
+        }
+        catch (InvalidMemoryOperationException ex)
+        {
+            _logger.LogWarning(ex, "Rejected an image that exceeded the memory limit");
+            return Fail(MemoryMessage);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogError(ex, "Local image conversion failed");
-            return new LocalConvertResponseDto
-            {
-                Success = false,
-                ErrorMessage = $"Conversion failed: {ex.Message}"
-            };
+            return Fail(FailedMessage);
         }
     }
+
+    private string? ValidateRequestedResize(int? resizeWidth, int? resizeHeight)
+    {
+        if (resizeWidth is < 1 || resizeHeight is < 1)
+            return ResizePositiveMessage;
+
+        if (resizeWidth is int width && width > _options.MaxResizeDimension)
+            return ResizeTooLargeMessage;
+
+        if (resizeHeight is int height && height > _options.MaxResizeDimension)
+            return ResizeTooLargeMessage;
+
+        if (resizeWidth is int boxWidth && resizeHeight is int boxHeight
+            && (long)boxWidth * boxHeight > _options.MaxResizePixels)
+            return ResizeTooLargeMessage;
+
+        return null;
+    }
+
+    private static (int Width, int Height) PredictOneSided(
+        int sourceWidth, int sourceHeight, int? resizeWidth, int? resizeHeight)
+    {
+        if (resizeWidth is int width)
+        {
+            var height = Math.Max(1, (int)Math.Round(sourceHeight * (width / (double)sourceWidth)));
+            return (width, height);
+        }
+
+        var onlyHeight = resizeHeight!.Value;
+        var predictedWidth = Math.Max(1, (int)Math.Round(sourceWidth * (onlyHeight / (double)sourceHeight)));
+        return (predictedWidth, onlyHeight);
+    }
+
+    private static bool Fits(int width, int height, int maxDimension, long maxPixels) =>
+        width > 0
+        && height > 0
+        && width <= maxDimension
+        && height <= maxDimension
+        && (long)width * height <= maxPixels;
+
+    private static async Task<bool> CopyWithinLimitAsync(
+        Stream source, Stream destination, long maxBytes, CancellationToken cancellationToken)
+    {
+        var buffer = ArrayPool<byte>.Shared.Rent(81_920);
+        try
+        {
+            long total = 0;
+            int read;
+            while ((read = await source.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken)) > 0)
+            {
+                total += read;
+                if (total > maxBytes)
+                    return false;
+
+                await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+            }
+
+            return true;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    private static LocalConvertResponseDto Fail(string message) =>
+        new()
+        {
+            Success = false,
+            ErrorMessage = message
+        };
 
     private static (IImageEncoder encoder, string contentType, string extension) GetEncoder(
         ImageOutputFormat format, int jpegQuality)
@@ -106,12 +250,11 @@ public class LocalImageConverterService : ILocalImageConverterService
         {
             ImageOutputFormat.Png => (new PngEncoder(), "image/png", ".png"),
             ImageOutputFormat.Jpeg => (new JpegEncoder { Quality = Math.Clamp(jpegQuality, 1, 100) },
-                                       "image/jpeg", ".jpg"),
+                "image/jpeg", ".jpg"),
             ImageOutputFormat.Webp => (new WebpEncoder(), "image/webp", ".webp"),
             ImageOutputFormat.Bmp => (new BmpEncoder(), "image/bmp", ".bmp"),
             ImageOutputFormat.Tiff => (new TiffEncoder(), "image/tiff", ".tiff"),
-            _ => throw new ArgumentOutOfRangeException(nameof(format), format,
-                     "Unsupported output format.")
+            _ => throw new ArgumentOutOfRangeException(nameof(format), format, "Unsupported output format.")
         };
     }
 }

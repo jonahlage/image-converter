@@ -3,7 +3,7 @@
 dockerfilePath = "Dockerfile"
 
 [deploy]
-# Health check endpoint (Railway pings this to confirm the app is alive)
+# Health check endpoint (Railway pings this on the container port, 8080)
 healthcheckPath = "/health"
 healthcheckTimeout = 300
 # Restart on failure

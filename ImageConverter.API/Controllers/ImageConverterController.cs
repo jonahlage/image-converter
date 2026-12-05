@@ -23,21 +23,20 @@ public class ImageConverterController : ControllerBase
     [Consumes("multipart/form-data")]
     [ProducesResponseType(typeof(FileContentResult), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status413PayloadTooLarge)]
     public async Task<IActionResult> LocalConvert(
-        IFormFile file,
+        IFormFile? file,
         [FromQuery] ImageOutputFormat outputFormat = ImageOutputFormat.Png,
         [FromQuery] int jpegQuality = 90,
         [FromQuery] int? resizeWidth = null,
-        [FromQuery] int? resizeHeight = null)
+        [FromQuery] int? resizeHeight = null,
+        CancellationToken cancellationToken = default)
     {
-        if (file is null || file.Length == 0)
-            return BadRequest("No file uploaded.");
-
         var result = await _localService.ConvertAsync(
-            file, outputFormat, jpegQuality, resizeWidth, resizeHeight);
+            file, outputFormat, jpegQuality, resizeWidth, resizeHeight, cancellationToken);
 
-        if (!result.Success)
-            return BadRequest(new { error = result.ErrorMessage });
+        if (!result.Success || result.FileBytes.Length == 0)
+            return BadRequest(new { error = result.ErrorMessage ?? LocalImageConverterService.FailedMessage });
 
         return File(result.FileBytes, result.ContentType, result.FileName);
     }

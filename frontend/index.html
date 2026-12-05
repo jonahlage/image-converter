@@ -243,11 +243,12 @@
     </div>
   </div>
 
-  <!-- Set your Railway backend URL here once deployed -->
   <script>
-    // For GitHub Pages: point to your Railway backend
-    // For local dev: leave commented out (defaults to localhost:5000)
-    // window.__API_BASE__ = "https://your-railway-app.up.railway.app/image-converter";
+    // GitHub Pages calls the Railway API. Local dev (localhost) leaves this
+    // unset so src/app.ts keeps using http://localhost:5000/image-converter.
+    if (location.hostname.endsWith("github.io")) {
+      window.__API_BASE__ = "https://imageconverter.up.railway.app/image-converter";
+    }
   </script>
   <script src="dist/app.js"></script>
 </body>

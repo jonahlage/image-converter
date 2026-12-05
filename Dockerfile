@@ -21,8 +21,9 @@ COPY ImageConverter.API/ImageConverter.API.csproj ImageConverter.API/
 COPY ImageConverter.Service/ImageConverter.Service.csproj ImageConverter.Service/
 COPY ImageConverter.Model/ImageConverter.Model.csproj ImageConverter.Model/
 
-# Restore NuGet packages (cached unless .csproj files change)
-RUN dotnet restore
+# Restore the API project only. The solution also contains tests, which are
+# not part of the published image.
+RUN dotnet restore ImageConverter.API/ImageConverter.API.csproj
 
 # Copy everything else and build
 COPY . .
@@ -38,8 +39,13 @@ WORKDIR /app
 # Copy published output from build stage
 COPY --from=build /app/publish .
 
-# Expose default port (Railway overrides via PORT env var at runtime)
+# Railway routes https://imageconverter.up.railway.app to port 8080 inside
+# the container. PORT is the value the process binds to; the image defaults
+# it to 8080 so a container started with no override still matches that route.
+# Railway may inject PORT and that value wins. Local `dotnet run` does not
+# set PORT and stays on http://localhost:5000.
+ENV PORT=8080
 EXPOSE 8080
 
-# Start the API — Program.cs reads PORT env var and binds accordingly
+# Start the API — Program.cs binds http://0.0.0.0:$PORT when PORT is set.
 ENTRYPOINT ["dotnet", "ImageConverter.API.dll"]

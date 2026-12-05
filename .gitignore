@@ -8,3 +8,6 @@ node_modules/
 # Environment-specific
 appsettings.Development.json
 .env
+
+TestResults/
+artifacts/
