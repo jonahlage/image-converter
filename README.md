@@ -1,47 +1,153 @@
 # Image Converter
 
-A .NET 8 backend + TypeScript frontend for converting images between formats (PNG, JPEG, WebP, BMP, TIFF) with optional resizing.
+A .NET 8 REST API and a TypeScript frontend that convert images between PNG, JPEG, WebP, BMP, and TIFF, with optional resize and JPEG quality.
 
-## Live Demo
+## Live demo
 
 [https://jonahlage.github.io/image-converter/frontend/](https://jonahlage.github.io/image-converter/frontend/)
 
-> Note: The live demo is a frontend-only preview. For full conversion functionality, run the backend locally.
+The GitHub Pages site is the frontend. When it is opened on `github.io` it calls the Railway API at `https://imageconverter.up.railway.app` (`POST /image-converter/local/convert`). Serving the same frontend on localhost leaves the API base unset, so it keeps using `http://localhost:5000/image-converter`.
+
+The API allows the Pages origin `https://jonahlage.github.io`. Railway routes the public domain to port **8080** inside the container and checks `GET /health`.
 
 ## Prerequisites
 
 - [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
-- [Node.js](https://nodejs.org/) (v18+)
+- [Node.js](https://nodejs.org/) 18 or newer (the frontend)
+- Docker, if you want to build the container image
 
-## How to Run
+## Run locally
 
-### 1. Start the backend
+### API
 
 ```bash
-cd ImageConverter.API
-dotnet run
+dotnet run --project ImageConverter.API
 ```
 
-API starts on **http://localhost:5000**.
+The API listens on **http://localhost:5000**. `dotnet run` reads `ImageConverter.API/Properties/launchSettings.json`, which sets that URL.
 
-### 2. Build and serve the frontend
+`PORT` is not set for local development. When `PORT` is set, the process binds `http://0.0.0.0:$PORT` instead. The Docker image sets `PORT=8080`, and Railway can override it.
 
-In a second terminal:
+```bash
+curl -s http://localhost:5000/health
+```
+
+### Frontend
 
 ```bash
 cd frontend
-npm install
-npx tsc
-npx serve -l 3000
+npm ci
+npm run build
+npx --yes serve -l 3000
 ```
 
-Open **http://localhost:3000** in your browser.
+Open **http://localhost:3000**. The page calls the API on port 5000.
 
-## Project Structure
+### Tests
+
+```bash
+dotnet test -c Release
+```
+
+### Release publish
+
+```bash
+dotnet publish ImageConverter.API/ImageConverter.API.csproj -c Release -o artifacts/api
+```
+
+### Docker
+
+```bash
+docker build -t image-converter .
+docker run --rm -p 8080:8080 image-converter
+```
+
+Then `curl -s http://localhost:8080/health`. To use another port, pass it explicitly: `docker run --rm -e PORT=9090 -p 9090:9090 image-converter`.
+
+## API
+
+### `GET /health`
+
+Returns `200` and `{ "status": "healthy" }`. Railway's health check uses this path (`railway.toml`).
+
+### `POST /image-converter/local/convert`
+
+Multipart form field `file`, plus query parameters:
+
+| Query | Meaning | Default |
+| --- | --- | --- |
+| `outputFormat` | `Png` (0), `Jpeg` (1), `Webp` (2), `Bmp` (3), `Tiff` (4) | `Png` |
+| `jpegQuality` | JPEG quality, clamped to 1–100 | `90` |
+| `resizeWidth` | Optional width in pixels | none |
+| `resizeHeight` | Optional height in pixels | none |
+
+When both resize dimensions are set, the image is fitted inside that box and the aspect ratio is kept. When only one is set, the other side follows the aspect ratio. Animated images are converted from the first frame, and source metadata is not copied into the output.
+
+Success returns the converted bytes with a `Content-Type` and a sanitized file name. Errors return `400` and `{ "error": "..." }`. A body over the upload limit can be rejected with `413` before the action runs. Responses do not include exception text.
+
+```bash
+curl -sS -D - -o out.webp \
+  -F "file=@photo.png" \
+  "http://localhost:5000/image-converter/local/convert?outputFormat=Webp&jpegQuality=90&resizeWidth=800&resizeHeight=600"
+```
+
+## Limits
+
+Defaults live in `appsettings.json` under `ImageConversion`. Override them with environment variables such as `ImageConversion__MaxUploadBytes`.
+
+| Limit | Default |
+| --- | --- |
+| Max upload | 20 MiB (20971520 bytes) |
+| Max source width or height | 8192 px |
+| Max source pixels | 25,000,000 |
+| Max resize width or height | 8192 px |
+| Max resize pixels | 25,000,000 |
+
+The server also caps a single ImageSharp buffer allocation. These limits are aimed at decompression bombs and huge resize targets.
+
+## CORS
+
+Origins are an explicit list. `*` is ignored in every environment, including Development.
+
+Always allowed:
+
+- `https://jonahlage.github.io`
+
+Also allowed when `ASPNETCORE_ENVIRONMENT` is `Development` (`dotnet run` sets this):
+
+- `http://localhost:3000`
+- `http://127.0.0.1:3000`
+- `http://localhost:5000`
+- `http://127.0.0.1:5000`
+
+Add more with the `ALLOWED_ORIGINS` environment variable (comma-separated) or `Cors:AllowedOrigins` in configuration. Example: `ALLOWED_ORIGINS=https://photos.example`. The value must match the browser origin exactly, with no path and no trailing slash.
+
+## ImageSharp
+
+`SixLabors.ImageSharp` is pinned to **3.1.12**.
+
+ImageSharp 3.x uses the [Six Labors Split License](https://github.com/SixLabors/ImageSharp/blob/main/LICENSE). That license grants Apache 2.0 terms for open-source or source-available software, non-profits, and for-profit use under 1M USD annual gross revenue. Other direct use needs a commercial license. Pinning 3.1.12 does not change those terms.
+
+From 3.2.0 on, a direct package reference fails `dotnet build -c Release` and `dotnet publish -c Release` unless a Six Labors license key is configured (`No Six Labors license found`). 3.1.12 is the newest 3.1 release and does not run that check, which is why the projects pin it. No license key is stored in this repository.
+
+The tradeoff is security coverage. NuGet reports six advisories against 3.1.12 (four high, two moderate), fixed in 3.2.0, including TIFF encode and decode issues this API can reach. Upload, pixel, and resize limits reduce some abuse; they are not a substitute for those fixes. To take the fixes, get a key from [sixlabors.com/pricing](https://sixlabors.com/pricing/) (a free community key when the Split License's Apache 2.0 conditions apply, otherwise a commercial key), provide it as a secret rather than committing it, and raise the package version.
+
+`dotnet build` may print NU1902/NU1903 warnings for that pin. The build still succeeds.
+
+## Project layout
 
 ```
-ImageConverter.Model/     — DTOs and Enums
-ImageConverter.Service/   — LocalImageConverterService (ImageSharp)
-ImageConverter.API/       — ASP.NET Core API + StartupHelperExtension
-frontend/                 — TypeScript + HTML UI
+ImageConverter.Model/     DTOs and enums
+ImageConverter.Service/   ImageSharp conversion and limits
+ImageConverter.API/       ASP.NET Core host, CORS, and /health
+ImageConverter.Tests/     API tests
+frontend/                 TypeScript UI
 ```
+
+`appsettings.Development.json` is gitignored. The shared defaults are in `appsettings.json`. Create the development file locally only if you want machine-specific overrides.
+
+## Railway
+
+The service builds `Dockerfile` and deploys from `main`. The image listens on `0.0.0.0:$PORT` and defaults `PORT` to **8080**, which is the port `https://imageconverter.up.railway.app` routes to. `GET /health` is the health check.
+
+No environment variable is required for the Pages origin or for the port when the target port stays 8080. Set `ALLOWED_ORIGINS` only for extra browser origins. Do not set it to `*`.
