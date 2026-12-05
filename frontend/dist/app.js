@@ -134,7 +134,13 @@ function syncQualityControls() {
 function buildQuery() {
     const outputFormat = $("formatSelect").value;
     const params = new URLSearchParams();
-    params.set("outputFormat", outputFormat);
+    if (outputFormat === "favicon") {
+        params.set("outputFormat", "0");
+        params.set("favicon", "true");
+    }
+    else {
+        params.set("outputFormat", outputFormat);
+    }
     if (usesQuality(outputFormat)) {
         const lossless = $("losslessInput").checked && outputFormat === "2";
         if (lossless)
@@ -304,7 +310,7 @@ async function convert() {
         state.convertedBlobUrl = URL.createObjectURL(blob);
         state.convertedFileName = fileName;
         const convImg = $("convertedImage");
-        const nonPreviewFormats = ["3", "4"]; // Bmp=3, Tiff=4
+        const nonPreviewFormats = ["3", "4", "6", "7", "favicon"]; // Bmp, Tiff, Tga, Qoi, favicon zip
         if (nonPreviewFormats.includes(outputFormat)) {
             convImg.style.display = "none";
             $("convertedPlaceholder").style.display = "flex";

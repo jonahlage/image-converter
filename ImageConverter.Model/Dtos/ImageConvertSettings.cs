@@ -53,6 +53,12 @@ public sealed class ImageConvertSettings
 
     public int? CropHeight { get; init; }
 
+    /// <summary>
+    /// Returns a zip of favicon images instead of a single encoded file.
+    /// Resize is ignored; the pack uses fixed sizes.
+    /// </summary>
+    public bool Favicon { get; init; }
+
     public int ResolveJpegQuality() => Math.Clamp(Quality ?? JpegQuality, 1, 100);
 
     public int ResolveWebpQuality() => Math.Clamp(Quality ?? 75, 1, 100);

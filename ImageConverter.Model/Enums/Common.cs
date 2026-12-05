@@ -6,5 +6,8 @@ public enum ImageOutputFormat
     Jpeg,
     Webp,
     Bmp,
-    Tiff
+    Tiff,
+    Gif,
+    Tga,
+    Qoi
 }

@@ -41,6 +41,7 @@ public class ImageConverterController : ControllerBase
         [FromQuery] int? cropY = null,
         [FromQuery] int? cropWidth = null,
         [FromQuery] int? cropHeight = null,
+        [FromQuery] bool favicon = false,
         [FromQuery] int? resizeWidth = null,
         [FromQuery] int? resizeHeight = null,
         CancellationToken cancellationToken = default)
@@ -50,7 +51,7 @@ public class ImageConverterController : ControllerBase
             CreateSettings(
                 outputFormat, jpegQuality, quality, lossless, stripMetadata,
                 rotate, flipHorizontal, flipVertical, cropX, cropY, cropWidth, cropHeight,
-                resizeWidth, resizeHeight),
+                favicon, resizeWidth, resizeHeight),
             cancellationToken);
 
         if (!result.Success || result.FileBytes.Length == 0)
@@ -82,10 +83,14 @@ public class ImageConverterController : ControllerBase
         [FromQuery] int? cropY = null,
         [FromQuery] int? cropWidth = null,
         [FromQuery] int? cropHeight = null,
+        [FromQuery] bool favicon = false,
         [FromQuery] int? resizeWidth = null,
         [FromQuery] int? resizeHeight = null,
         CancellationToken cancellationToken = default)
     {
+        if (favicon)
+            return BadRequest(new { error = LocalImageConverterService.FaviconBatchMessage });
+
         // Read the form here so an empty multipart body is "no files", not a binding error.
         var form = await Request.ReadFormAsync(cancellationToken);
         var error = _localService.ValidateBatch(form.Files);
@@ -95,7 +100,7 @@ public class ImageConverterController : ControllerBase
         var settings = CreateSettings(
             outputFormat, jpegQuality, quality, lossless, stripMetadata,
             rotate, flipHorizontal, flipVertical, cropX, cropY, cropWidth, cropHeight,
-            resizeWidth, resizeHeight);
+            favicon, resizeWidth, resizeHeight);
         var batch = form.Files;
         return new BatchZipResult((stream, token) =>
             _localService.WriteBatchAsync(batch, settings, stream, token));
@@ -114,6 +119,7 @@ public class ImageConverterController : ControllerBase
         int? cropY,
         int? cropWidth,
         int? cropHeight,
+        bool favicon,
         int? resizeWidth,
         int? resizeHeight) =>
         new()
@@ -130,6 +136,7 @@ public class ImageConverterController : ControllerBase
             CropY = cropY,
             CropWidth = cropWidth,
             CropHeight = cropHeight,
+            Favicon = favicon,
             ResizeWidth = resizeWidth,
             ResizeHeight = resizeHeight
         };

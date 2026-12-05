@@ -172,7 +172,12 @@ function syncQualityControls(): void {
 function buildQuery(): string {
   const outputFormat = ($("formatSelect") as HTMLSelectElement).value;
   const params = new URLSearchParams();
-  params.set("outputFormat", outputFormat);
+  if (outputFormat === "favicon") {
+    params.set("outputFormat", "0");
+    params.set("favicon", "true");
+  } else {
+    params.set("outputFormat", outputFormat);
+  }
   if (usesQuality(outputFormat)) {
     const lossless = ($("losslessInput") as HTMLInputElement).checked && outputFormat === "2";
     if (lossless) params.set("lossless", "true");
@@ -351,7 +356,7 @@ async function convert(): Promise<void> {
 
     const convImg = $("convertedImage") as HTMLImageElement;
 
-    const nonPreviewFormats = ["3", "4"]; // Bmp=3, Tiff=4
+    const nonPreviewFormats = ["3", "4", "6", "7", "favicon"]; // Bmp, Tiff, Tga, Qoi, favicon zip
     if (nonPreviewFormats.includes(outputFormat)) {
       convImg.style.display = "none";
       $("convertedPlaceholder").style.display = "flex";

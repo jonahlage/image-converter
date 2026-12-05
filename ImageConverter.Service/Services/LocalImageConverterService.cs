@@ -10,8 +10,11 @@ using Microsoft.Extensions.Options;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Bmp;
+using SixLabors.ImageSharp.Formats.Gif;
 using SixLabors.ImageSharp.Formats.Jpeg;
 using SixLabors.ImageSharp.Formats.Png;
+using SixLabors.ImageSharp.Formats.Qoi;
+using SixLabors.ImageSharp.Formats.Tga;
 using SixLabors.ImageSharp.Formats.Tiff;
 using SixLabors.ImageSharp.Formats.Webp;
 using SixLabors.ImageSharp.Memory;
@@ -48,6 +51,7 @@ public class LocalImageConverterService : ILocalImageConverterService
     public const string RotateMessage = "Rotate must be 90, 180, or 270.";
     public const string CropIncompleteMessage = "Crop requires x, y, width, and height.";
     public const string CropBoundsMessage = "Crop rectangle is outside the image.";
+    public const string FaviconBatchMessage = "Favicon packs are created one image at a time.";
     public const string MemoryMessage = "The image exceeds the memory limit.";
     public const string FailedMessage = "Conversion failed.";
     public const string NoFilesMessage = "No files uploaded.";
@@ -126,7 +130,7 @@ public class LocalImageConverterService : ILocalImageConverterService
             if (transformError is not null)
                 return Fail(transformError);
 
-            if (settings.ResizeWidth.HasValue || settings.ResizeHeight.HasValue)
+            if (!settings.Favicon && (settings.ResizeWidth.HasValue || settings.ResizeHeight.HasValue))
             {
                 if (settings.ResizeWidth.HasValue != settings.ResizeHeight.HasValue)
                 {
@@ -158,6 +162,27 @@ public class LocalImageConverterService : ILocalImageConverterService
 
             if (settings.StripMetadata)
                 KeepIccOnly(image);
+
+            if (settings.Favicon)
+            {
+                var zip = FaviconPack.Create(image);
+                var zipName = FaviconDownloadName(file.FileName);
+                _logger.LogInformation(
+                    "Built a favicon pack from {InputBytes} bytes ({OutputBytes} bytes) as {FileName}",
+                    buffer.Length,
+                    zip.Length,
+                    zipName);
+                return new LocalConvertResponseDto
+                {
+                    Success = true,
+                    FileBytes = zip,
+                    ContentType = "application/zip",
+                    FileName = zipName,
+                    OriginalBytes = buffer.Length,
+                    Width = image.Width,
+                    Height = image.Height
+                };
+            }
 
             var (encoder, contentType, extension) = GetEncoder(settings);
             using var output = new MemoryStream();
@@ -338,6 +363,12 @@ public class LocalImageConverterService : ILocalImageConverterService
         image.Metadata.IccProfile = icc;
     }
 
+    private static string FaviconDownloadName(string? uploadedFileName)
+    {
+        var pngName = OutputFileName.Create(uploadedFileName, ".png");
+        return pngName[..^4] + "-favicon.zip";
+    }
+
     private static string ErrorLabel(string? fileName)
     {
         var leaf = (fileName ?? string.Empty).Replace('\\', '/');
@@ -457,6 +488,9 @@ public class LocalImageConverterService : ILocalImageConverterService
             ImageOutputFormat.Webp => (CreateWebpEncoder(settings), "image/webp", ".webp"),
             ImageOutputFormat.Bmp => (new BmpEncoder(), "image/bmp", ".bmp"),
             ImageOutputFormat.Tiff => (new TiffEncoder(), "image/tiff", ".tiff"),
+            ImageOutputFormat.Gif => (new GifEncoder(), "image/gif", ".gif"),
+            ImageOutputFormat.Tga => (new TgaEncoder(), "image/tga", ".tga"),
+            ImageOutputFormat.Qoi => (new QoiEncoder(), "image/qoi", ".qoi"),
             _ => throw new ArgumentOutOfRangeException(
                 nameof(settings), settings.OutputFormat, "Unsupported output format.")
         };

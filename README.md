@@ -1,6 +1,6 @@
 # Image Converter
 
-A .NET 10 REST API and a TypeScript frontend that convert images between PNG, JPEG, WebP, BMP, and TIFF, with optional resize, JPEG and WebP quality, a before/after size comparison, and batch zip downloads.
+A .NET 10 REST API and a TypeScript frontend that convert images between PNG, JPEG, WebP, GIF, BMP, TIFF, TGA, and QOI, with optional resize, JPEG and WebP quality, a before/after size comparison, batch zip downloads, and a favicon pack.
 
 ## Live demo
 
@@ -76,7 +76,8 @@ Multipart form field `file`, plus query parameters:
 
 | Query | Meaning | Default |
 | --- | --- | --- |
-| `outputFormat` | `Png` (0), `Jpeg` (1), `Webp` (2), `Bmp` (3), `Tiff` (4) | `Png` |
+| `outputFormat` | `Png` (0), `Jpeg` (1), `Webp` (2), `Bmp` (3), `Tiff` (4), `Gif` (5), `Tga` (6), `Qoi` (7) | `Png` |
+| `favicon` | `true` returns a zip instead of one image: `favicon.ico` (16, 32, and 48), `apple-touch-icon.png` (180), `icon-192.png`, and `icon-512.png`. Resize is ignored. Not available on the batch endpoint. | `false` |
 | `jpegQuality` | JPEG quality when `quality` is omitted, clamped to 1–100 | `90` |
 | `quality` | JPEG and WebP quality, clamped to 1–100. Overrides `jpegQuality` for JPEG. The demo sends `85`. | omitted |
 | `lossless` | WebP only. `true` writes a lossless WebP. | `false` |
@@ -165,6 +166,8 @@ Add more with the `ALLOWED_ORIGINS` environment variable (comma-separated) or `C
 ## ImageSharp
 
 `SixLabors.ImageSharp` is **3.2.1**.
+
+GIF, TGA, and QOI use that version's built-in encoders and decoders. ICO is not one of them: 3.2.1 has no `IcoEncoder` or `IcoDecoder`, so ICO is not an input or `outputFormat`. The favicon pack still includes `favicon.ico`, built here as a PNG-in-ICO container around images encoded with the built-in PNG encoder. `favicon=true` on a batch request is rejected.
 
 ImageSharp 3.x uses the [Six Labors Split License](https://github.com/SixLabors/ImageSharp/blob/main/LICENSE). That license grants Apache 2.0 terms for open-source or source-available software, non-profits, and for-profit use under 1M USD annual gross revenue. Other direct use needs a commercial license.
 
