@@ -25,13 +25,18 @@ COPY ImageConverter.Service/ImageConverter.Service.csproj ImageConverter.Service
 COPY ImageConverter.Model/ImageConverter.Model.csproj ImageConverter.Model/
 
 # Restore the API project only. The solution also contains tests, which are
-# not part of the published image.
-RUN dotnet restore ImageConverter.API/ImageConverter.API.csproj
+# not part of the published image. linux-x64 is restored with the publish RID
+# so the assets file matches the runtime identifier below.
+RUN dotnet restore ImageConverter.API/ImageConverter.API.csproj -r linux-x64
 
-# Copy everything else and build
+# Copy everything else and build.
+# Magick.NET-Q8-x64 also contains Windows and linux-musl native libraries.
+# Publishing for linux-x64 leaves only the glibc build used by this image.
 COPY . .
 RUN dotnet publish ImageConverter.API/ImageConverter.API.csproj \
     -c Release \
+    -r linux-x64 \
+    --self-contained false \
     -o /app/publish \
     --no-restore
 

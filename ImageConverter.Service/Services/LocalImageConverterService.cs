@@ -54,6 +54,7 @@ public class LocalImageConverterService : ILocalImageConverterService
     public const string FaviconBatchMessage = "Favicon packs are created one image at a time.";
     public const string MemoryMessage = "The image exceeds the memory limit.";
     public const string FailedMessage = "Conversion failed.";
+    public const string AvifEncodeTimeoutMessage = "AVIF encoding timed out.";
     public const string NoFilesMessage = "No files uploaded.";
     public const string ErrorsEntryName = "errors.txt";
 
@@ -100,31 +101,11 @@ public class LocalImageConverterService : ILocalImageConverterService
                 return Fail(TooLargeMessage);
 
             buffer.Position = 0;
-            var identifyOptions = new DecoderOptions
-            {
-                Configuration = _configuration,
-                MaxFrames = 1,
-                SkipMetadata = true
-            };
+            var loaded = await LoadImageAsync(buffer, cancellationToken);
+            if (loaded.Image is null)
+                return Fail(loaded.Error ?? UnrecognizedMessage);
 
-            var info = await Image.IdentifyAsync(identifyOptions, buffer, cancellationToken);
-            if (info is null)
-                return Fail(UnrecognizedMessage);
-
-            if (info.Width <= 0 || info.Height <= 0)
-                return Fail(UndecodableMessage);
-
-            if (!Fits(info.Width, info.Height, _options.MaxSourceDimension, _options.MaxSourcePixels))
-                return Fail(DimensionsMessage);
-
-            buffer.Position = 0;
-            var loadOptions = new DecoderOptions
-            {
-                Configuration = _configuration,
-                MaxFrames = 1,
-                SkipMetadata = false
-            };
-            using var image = await Image.LoadAsync(loadOptions, buffer, cancellationToken);
+            using var image = loaded.Image;
 
             var transformError = ApplyTransforms(image, settings);
             if (transformError is not null)
@@ -184,28 +165,31 @@ public class LocalImageConverterService : ILocalImageConverterService
                 };
             }
 
-            var (encoder, contentType, extension) = GetEncoder(settings);
-            using var output = new MemoryStream();
-            await image.SaveAsync(output, encoder, cancellationToken);
-
+            var (encoded, contentType, extension) = await EncodeAsync(image, settings, cancellationToken);
             var fileName = OutputFileName.Create(file.FileName, extension);
+            var outputLength = encoded.Length;
             _logger.LogInformation(
                 "Converted {InputBytes} bytes to {Format} ({OutputBytes} bytes) as {FileName}",
                 buffer.Length,
                 settings.OutputFormat,
-                output.Length,
+                outputLength,
                 fileName);
 
             return new LocalConvertResponseDto
             {
                 Success = true,
-                FileBytes = output.ToArray(),
+                FileBytes = encoded,
                 ContentType = contentType,
                 FileName = fileName,
                 OriginalBytes = buffer.Length,
                 Width = image.Width,
                 Height = image.Height
             };
+        }
+        catch (AvifConversionException ex)
+        {
+            _logger.LogWarning(ex.InnerException, "AVIF conversion failed ({Failure})", ex.Failure);
+            return Fail(MessageFor(ex.Failure));
         }
         catch (UnknownImageFormatException)
         {
@@ -361,6 +345,9 @@ public class LocalImageConverterService : ILocalImageConverterService
         image.Metadata.IptcProfile = null;
         image.Metadata.XmpProfile = null;
         image.Metadata.IccProfile = icc;
+        // Magick's AVIF-to-PNG handoff can store EXIF as tEXt chunks. Those are not the
+        // ExifProfile, and the PNG encoder would write them back out.
+        image.Metadata.GetPngMetadata().TextData = Array.Empty<SixLabors.ImageSharp.Formats.Png.Chunks.PngTextData>();
     }
 
     private static string FaviconDownloadName(string? uploadedFileName)
@@ -468,6 +455,113 @@ public class LocalImageConverterService : ILocalImageConverterService
         {
             ArrayPool<byte>.Shared.Return(buffer);
         }
+    }
+
+    private readonly record struct LoadedSource(Image? Image, string? Error);
+
+    /// <summary>
+    /// AVIF is identified from the <c>ftyp</c> brand and decoded with Magick.NET.
+    /// Every other upload stays on ImageSharp, including other <c>ftyp</c> brands such as HEIC.
+    /// </summary>
+    private async Task<LoadedSource> LoadImageAsync(MemoryStream buffer, CancellationToken cancellationToken)
+    {
+        if (TryCopyAvif(buffer, out var payload))
+        {
+            try
+            {
+                var (width, height) = AvifMagickBridge.ReadDimensions(payload);
+                if (width <= 0 || height <= 0)
+                    return new LoadedSource(null, UndecodableMessage);
+
+                if (!Fits(width, height, _options.MaxSourceDimension, _options.MaxSourcePixels))
+                    return new LoadedSource(null, DimensionsMessage);
+
+                var loadOptions = new DecoderOptions
+                {
+                    Configuration = _configuration,
+                    MaxFrames = 1,
+                    SkipMetadata = false
+                };
+                var decoded = await AvifMagickBridge.DecodeAsync(payload, loadOptions, cancellationToken);
+                return new LoadedSource(decoded, null);
+            }
+            catch (AvifConversionException ex)
+            {
+                _logger.LogWarning(ex.InnerException, "AVIF decoding failed ({Failure})", ex.Failure);
+                return new LoadedSource(null, MessageFor(ex.Failure));
+            }
+        }
+
+        buffer.Position = 0;
+        var identifyOptions = new DecoderOptions
+        {
+            Configuration = _configuration,
+            MaxFrames = 1,
+            SkipMetadata = true
+        };
+
+        var info = await Image.IdentifyAsync(identifyOptions, buffer, cancellationToken);
+        if (info is null)
+            return new LoadedSource(null, UnrecognizedMessage);
+
+        if (info.Width <= 0 || info.Height <= 0)
+            return new LoadedSource(null, UndecodableMessage);
+
+        if (!Fits(info.Width, info.Height, _options.MaxSourceDimension, _options.MaxSourcePixels))
+            return new LoadedSource(null, DimensionsMessage);
+
+        buffer.Position = 0;
+        var options = new DecoderOptions
+        {
+            Configuration = _configuration,
+            MaxFrames = 1,
+            SkipMetadata = false
+        };
+        return new LoadedSource(await Image.LoadAsync(options, buffer, cancellationToken), null);
+    }
+
+    private async Task<(byte[] Bytes, string ContentType, string Extension)> EncodeAsync(
+        Image image,
+        ImageConvertSettings settings,
+        CancellationToken cancellationToken)
+    {
+        if (settings.OutputFormat != ImageOutputFormat.Avif)
+        {
+            var (encoder, contentType, extension) = GetEncoder(settings);
+            using var output = new MemoryStream();
+            await image.SaveAsync(output, encoder, cancellationToken);
+            return (output.ToArray(), contentType, extension);
+        }
+
+        var encoded = await AvifMagickBridge.EncodeAsync(
+            image,
+            settings.ResolveAvifQuality(),
+            settings.Lossless,
+            cancellationToken);
+        return (encoded, "image/avif", ".avif");
+    }
+
+    private static string MessageFor(AvifFailure failure) => failure switch
+    {
+        AvifFailure.Undecodable => UndecodableMessage,
+        AvifFailure.Dimensions => DimensionsMessage,
+        AvifFailure.Memory => MemoryMessage,
+        AvifFailure.Timeout => AvifEncodeTimeoutMessage,
+        _ => FailedMessage
+    };
+
+    private static bool TryCopyAvif(MemoryStream buffer, out byte[] payload)
+    {
+        payload = Array.Empty<byte>();
+        if (buffer.Length > int.MaxValue || !buffer.TryGetBuffer(out var segment))
+            return false;
+
+        var written = segment.AsSpan(0, (int)buffer.Length);
+        if (!AvifDetector.IsAvif(written))
+            return false;
+
+        payload = written.ToArray();
+        return true;
     }
 
     private static LocalConvertResponseDto Fail(string message) =>

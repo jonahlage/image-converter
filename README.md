@@ -1,6 +1,6 @@
 # Image Converter
 
-A .NET 10 REST API and a TypeScript frontend that convert images between PNG, JPEG, WebP, GIF, BMP, TIFF, TGA, and QOI, with optional resize, JPEG and WebP quality, a before/after size comparison, batch zip downloads, and a favicon pack.
+A .NET 10 REST API and a TypeScript frontend that convert images between PNG, JPEG, WebP, GIF, BMP, TIFF, TGA, QOI, and AVIF, with optional resize, JPEG, WebP, and AVIF quality, a before/after size comparison, batch zip downloads, and a favicon pack.
 
 ## Live demo
 
@@ -52,8 +52,10 @@ dotnet test -c Release
 ### Release publish
 
 ```bash
-dotnet publish ImageConverter.API/ImageConverter.API.csproj -c Release -o artifacts/api
+dotnet publish ImageConverter.API/ImageConverter.API.csproj -c Release -r linux-x64 --self-contained false -o artifacts/api
 ```
+
+That runtime identifier is what the Docker image uses. It publishes the linux-x64 Magick.NET native library and leaves the Windows and linux-musl builds out. `dotnet run` does not set a runtime identifier, so a local run uses the native library for the machine (win-x64 on Windows, linux-x64 on Linux) from the same `Magick.NET-Q8-x64` package.
 
 ### Docker
 
@@ -76,11 +78,11 @@ Multipart form field `file`, plus query parameters:
 
 | Query | Meaning | Default |
 | --- | --- | --- |
-| `outputFormat` | `Png` (0), `Jpeg` (1), `Webp` (2), `Bmp` (3), `Tiff` (4), `Gif` (5), `Tga` (6), `Qoi` (7) | `Png` |
+| `outputFormat` | `Png` (0), `Jpeg` (1), `Webp` (2), `Bmp` (3), `Tiff` (4), `Gif` (5), `Tga` (6), `Qoi` (7), `Avif` (8) | `Png` |
 | `favicon` | `true` returns a zip instead of one image: `favicon.ico` (16, 32, and 48), `apple-touch-icon.png` (180), `icon-192.png`, and `icon-512.png`. Resize is ignored. Not available on the batch endpoint. | `false` |
 | `jpegQuality` | JPEG quality when `quality` is omitted, clamped to 1–100 | `90` |
-| `quality` | JPEG and WebP quality, clamped to 1–100. Overrides `jpegQuality` for JPEG. The demo sends `85`. | omitted |
-| `lossless` | WebP only. `true` writes a lossless WebP. | `false` |
+| `quality` | JPEG, WebP, and AVIF quality, clamped to 1–100. Overrides `jpegQuality` for JPEG. The demo sends `85`. AVIF uses 85 when this is omitted and does not use `jpegQuality`. | omitted |
+| `lossless` | WebP and AVIF. `true` writes a lossless WebP, or an AVIF at quality 100 with 4:4:4 chroma. Ignored for every other format. | `false` |
 | `stripMetadata` | Remove EXIF (including GPS), IPTC, and XMP. The ICC color profile is kept. | `true` |
 | `rotate` | Clockwise rotation applied after EXIF auto-orient. `0`, `90`, `180`, or `270`. | none |
 | `flipHorizontal` | Flip left-right after rotation. | `false` |
@@ -89,7 +91,9 @@ Multipart form field `file`, plus query parameters:
 | `resizeWidth` | Optional width in pixels, applied after the crop | none |
 | `resizeHeight` | Optional height in pixels | none |
 
-When `quality` and `lossless` are both omitted, JPEG still uses `jpegQuality` (default 90) and WebP still uses the previous encoder defaults. Passing `quality` forces a lossy WebP at that quality. `lossless=true` forces a lossless WebP. The demo's quality slider starts at 85 and is shown only for JPEG and WebP; the lossless checkbox is shown only for WebP.
+When `quality` and `lossless` are both omitted, JPEG still uses `jpegQuality` (default 90) and WebP still uses the previous encoder defaults. Passing `quality` forces a lossy WebP at that quality. `lossless=true` forces a lossless WebP. AVIF uses quality 85 when `quality` is omitted, including when `jpegQuality` is set. `lossless=true` for AVIF writes quality 100 with `heic:chroma=444`. The demo's quality slider starts at 85 and is shown for JPEG, WebP, and AVIF; the lossless checkbox is shown for WebP and AVIF.
+
+AVIF is decoded and encoded with Magick.NET Q8. The upload is identified by an ISO BMFF `ftyp` brand of `avif`, `avis`, or `avio`. HEIC (HEVC) is not accepted. The first frame is decoded, handed to ImageSharp, and then auto-orient, rotate, flip, crop, resize, and metadata stripping run as they do for every other format. Encoding uses `heic:speed=6`. One AVIF encode is allowed 60 seconds. If that elapses, that image fails with `AVIF encoding timed out.` A batch lists the line in `errors.txt` and still returns the other files. Animated AVIF keeps the first frame. 10-bit and 12-bit AVIF is flattened to 8 bits per channel.
 
 When both resize dimensions are set, the image is fitted inside that box and the aspect ratio is kept. When only one is set, the other side follows the aspect ratio. Animated images are converted from the first frame.
 
@@ -173,13 +177,21 @@ ImageSharp 3.x uses the [Six Labors Split License](https://github.com/SixLabors/
 
 From 3.2.0 on, a direct package reference fails `dotnet build -c Release` and `dotnet publish -c Release` unless a Six Labors license key is configured. This repository commits an assembly-scoped community license as `sixlabors.lic`. `Directory.Build.props` sets `SixLaborsLicenseFile` so `ImageConverter.Service` and `ImageConverter.Tests` both pick it up. The key names those two assemblies, is meant to be committed, and expires 2028-03-04 UTC.
 
-3.2.1 includes the fixes for the six NuGet advisories reported against 3.1.12, including TIFF encode and decode issues this API can reach. Upload, pixel, and resize limits stay in place.
+3.2.1 includes the fixes for the six NuGet advisories reported against 3.1.12, including TIFF encode and decode issues this API can reach. Upload, pixel, and resize limits stay in place. ImageSharp 3.2.1 has no AVIF codec. AVIF stays on the Magick.NET bridge above so this project can keep the 3.2.1 community license.
+
+## AVIF and Magick.NET
+
+AVIF uses `Magick.NET-Q8-x64` 15.1.1 only. Every other format still goes through ImageSharp 3.2.1.
+
+Magick.NET is Apache-2.0. The native library is ImageMagick 7.1.2-36, under the [ImageMagick License](https://imagemagick.org/license/) (commercial use is allowed; redistribution needs attribution and a copy of the license). The package `Notice.txt` lists the bundled codecs, including aom 3.15.3 (BSD-2-Clause) and libheif / libde265 (LGPL). Those LGPL libraries are statically linked into `Magick.Native-Q8-x64.dll.so`. The linux-x64 publish layout keeps that `.so` as its own file so it can be replaced, and the publish output includes `Notice.txt` beside the app. The image does not install fontconfig, libheif, or libaom: this `.so` is linked only to glibc, and the API does not draw text.
+
+At startup the process sets ImageMagick's width, height, area, and memory limits from `ImageConversion`, and bounds the disk pixel cache to that same memory budget.
 
 ## Project layout
 
 ```
 ImageConverter.Model/     DTOs and enums
-ImageConverter.Service/   ImageSharp conversion and limits
+ImageConverter.Service/   ImageSharp conversion, the AVIF bridge, and limits
 ImageConverter.API/       ASP.NET Core host, CORS, and /health
 ImageConverter.Tests/     API tests
 frontend/                 TypeScript UI

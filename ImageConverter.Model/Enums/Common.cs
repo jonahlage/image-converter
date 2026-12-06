@@ -9,5 +9,6 @@ public enum ImageOutputFormat
     Tiff,
     Gif,
     Tga,
-    Qoi
+    Qoi,
+    Avif = 8
 }

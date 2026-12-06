@@ -65,6 +65,7 @@ public static class StartupHelperExtension
 
         builder.Services.Configure<ImageConversionOptions>(
             builder.Configuration.GetSection(ImageConversionOptions.SectionName));
+        AvifMagickBridge.ApplyResourceLimits(limits);
         builder.Services.AddSingleton(sp =>
             ImageSharpConfigurationFactory.Create(
                 sp.GetRequiredService<IOptions<ImageConversionOptions>>().Value));

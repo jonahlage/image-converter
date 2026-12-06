@@ -8,4 +8,17 @@
     <ProjectReference Include="..\ImageConverter.Model\ImageConverter.Model.csproj" />
     <ProjectReference Include="..\ImageConverter.Service\ImageConverter.Service.csproj" />
   </ItemGroup>
+  <!-- Magick.NET ships Notice.txt at the nupkg root, not as content, so publish has to copy it. -->
+  <Target Name="IncludeMagickNotice" AfterTargets="ComputeFilesToPublish">
+    <PropertyGroup>
+      <_MagickNotice>$(NuGetPackageRoot)magick.net-q8-x64/15.1.1/Notice.txt</_MagickNotice>
+    </PropertyGroup>
+    <Error Text="Magick.NET Notice.txt was not found at $(_MagickNotice)." Condition="!Exists('$(_MagickNotice)')" />
+    <ItemGroup>
+      <ResolvedFileToPublish Include="$(_MagickNotice)">
+        <RelativePath>Notice.txt</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
 </Project>
