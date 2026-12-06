@@ -33,6 +33,7 @@ declare function filesFromClipboard(data: DataTransfer | null): File[];
 declare function namePastedFile(file: File, index: number): File;
 declare function init(): void;
 declare function usesQuality(format: string): boolean;
+declare function usesLossless(format: string): boolean;
 declare function syncQualityControls(): void;
 declare function buildQuery(): string;
 declare function addFiles(incoming: File[]): void;

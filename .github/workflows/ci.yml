@@ -30,7 +30,7 @@ jobs:
         run: dotnet test ImageConverter.sln -c Release --no-build
 
       - name: Publish
-        run: dotnet publish ImageConverter.API/ImageConverter.API.csproj -c Release -o artifacts/api
+        run: dotnet publish ImageConverter.API/ImageConverter.API.csproj -c Release -r linux-x64 --self-contained false -o artifacts/api
 
   frontend:
     name: Frontend build

@@ -178,13 +178,16 @@ function init() {
     syncTransformControls();
 }
 function usesQuality(format) {
-    return format === "1" || format === "2";
+    return format === "1" || format === "2" || format === "8";
+}
+function usesLossless(format) {
+    return format === "2" || format === "8";
 }
 function syncQualityControls() {
     const format = $("formatSelect").value;
-    const lossless = $("losslessInput").checked && format === "2";
+    const lossless = $("losslessInput").checked && usesLossless(format);
     $("qualityGroup").hidden = !usesQuality(format) || lossless;
-    $("losslessGroup").hidden = format !== "2";
+    $("losslessGroup").hidden = !usesLossless(format);
     $("qualityInput").disabled = lossless;
     $("qualityValue").textContent = $("qualityInput").value;
 }
@@ -199,7 +202,7 @@ function buildQuery() {
         params.set("outputFormat", outputFormat);
     }
     if (usesQuality(outputFormat)) {
-        const lossless = $("losslessInput").checked && outputFormat === "2";
+        const lossless = $("losslessInput").checked && usesLossless(outputFormat);
         if (lossless)
             params.set("lossless", "true");
         else
@@ -368,13 +371,17 @@ async function convert() {
         state.convertedFileName = fileName;
         const convImg = $("convertedImage");
         const nonPreviewFormats = ["3", "4", "6", "7", "favicon"]; // Bmp, Tiff, Tga, Qoi, favicon zip
-        if (nonPreviewFormats.includes(outputFormat)) {
+        const showDownloadFallback = () => {
             convImg.style.display = "none";
             $("convertedPlaceholder").style.display = "flex";
             $("convertedPlaceholder").innerHTML =
                 `<span class="placeholder-icon">✅</span><span>Converted to ${fileName}</span><span style="font-size:0.85rem;opacity:0.6;">Browser can't preview this format — use Download</span>`;
+        };
+        if (nonPreviewFormats.includes(outputFormat)) {
+            showDownloadFallback();
         }
         else {
+            convImg.onerror = () => showDownloadFallback();
             convImg.src = state.convertedBlobUrl;
             convImg.style.display = "block";
             $("convertedPlaceholder").style.display = "none";

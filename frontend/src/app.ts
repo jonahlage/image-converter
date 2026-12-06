@@ -206,14 +206,18 @@ function init(): void {
 }
 
 function usesQuality(format: string): boolean {
-  return format === "1" || format === "2";
+  return format === "1" || format === "2" || format === "8";
+}
+
+function usesLossless(format: string): boolean {
+  return format === "2" || format === "8";
 }
 
 function syncQualityControls(): void {
   const format = ($("formatSelect") as HTMLSelectElement).value;
-  const lossless = ($("losslessInput") as HTMLInputElement).checked && format === "2";
+  const lossless = ($("losslessInput") as HTMLInputElement).checked && usesLossless(format);
   $("qualityGroup").hidden = !usesQuality(format) || lossless;
-  $("losslessGroup").hidden = format !== "2";
+  $("losslessGroup").hidden = !usesLossless(format);
   ($("qualityInput") as HTMLInputElement).disabled = lossless;
   $("qualityValue").textContent = ($("qualityInput") as HTMLInputElement).value;
 }
@@ -228,7 +232,7 @@ function buildQuery(): string {
     params.set("outputFormat", outputFormat);
   }
   if (usesQuality(outputFormat)) {
-    const lossless = ($("losslessInput") as HTMLInputElement).checked && outputFormat === "2";
+    const lossless = ($("losslessInput") as HTMLInputElement).checked && usesLossless(outputFormat);
     if (lossless) params.set("lossless", "true");
     else params.set("quality", ($("qualityInput") as HTMLInputElement).value || "85");
   }
@@ -406,12 +410,16 @@ async function convert(): Promise<void> {
     const convImg = $("convertedImage") as HTMLImageElement;
 
     const nonPreviewFormats = ["3", "4", "6", "7", "favicon"]; // Bmp, Tiff, Tga, Qoi, favicon zip
-    if (nonPreviewFormats.includes(outputFormat)) {
+    const showDownloadFallback = () => {
       convImg.style.display = "none";
       $("convertedPlaceholder").style.display = "flex";
       ($("convertedPlaceholder") as HTMLElement).innerHTML =
         `<span class="placeholder-icon">✅</span><span>Converted to ${fileName}</span><span style="font-size:0.85rem;opacity:0.6;">Browser can't preview this format — use Download</span>`;
+    };
+    if (nonPreviewFormats.includes(outputFormat)) {
+      showDownloadFallback();
     } else {
+      convImg.onerror = () => showDownloadFallback();
       convImg.src = state.convertedBlobUrl;
       convImg.style.display = "block";
       $("convertedPlaceholder").style.display = "none";

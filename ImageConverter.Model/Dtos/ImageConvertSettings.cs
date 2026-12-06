@@ -17,14 +17,16 @@ public sealed class ImageConvertSettings
     public int JpegQuality { get; init; } = 90;
 
     /// <summary>
-    /// Quality for JPEG and WebP, 1–100. When set, it overrides <see cref="JpegQuality"/>
-    /// for JPEG and sets the WebP encoder quality. Values outside 1–100 are clamped.
+    /// Quality for JPEG, WebP, and AVIF, 1–100. When set, it overrides <see cref="JpegQuality"/>
+    /// for JPEG and sets the WebP or AVIF encoder quality. Values outside 1–100 are clamped.
+    /// AVIF does not use <see cref="JpegQuality"/> when this is omitted.
     /// </summary>
     public int? Quality { get; init; }
 
     /// <summary>
-    /// Encodes WebP losslessly. Ignored for every other format. When false and
+    /// Encodes WebP or AVIF losslessly. Ignored for every other format. When false and
     /// <see cref="Quality"/> is omitted, WebP keeps the previous encoder defaults.
+    /// AVIF uses quality 85 in that case, or quality 100 and 4:4:4 chroma when this is true.
     /// </summary>
     public bool Lossless { get; init; }
 
@@ -62,4 +64,7 @@ public sealed class ImageConvertSettings
     public int ResolveJpegQuality() => Math.Clamp(Quality ?? JpegQuality, 1, 100);
 
     public int ResolveWebpQuality() => Math.Clamp(Quality ?? 75, 1, 100);
+
+    /// <summary>AVIF quality, 1–100. Omitted <see cref="Quality"/> defaults to 85, not <see cref="JpegQuality"/>.</summary>
+    public int ResolveAvifQuality() => Math.Clamp(Quality ?? 85, 1, 100);
 }
