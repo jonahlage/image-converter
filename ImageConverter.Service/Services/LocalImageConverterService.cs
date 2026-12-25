@@ -28,7 +28,8 @@ public interface ILocalImageConverterService
     Task<LocalConvertResponseDto> ConvertAsync(
         IFormFile? file,
         ImageConvertSettings settings,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        bool waitForAvifSlot = false);
 
     string? ValidateBatch(IReadOnlyList<IFormFile>? files);
 
@@ -87,7 +88,8 @@ public class LocalImageConverterService : ILocalImageConverterService
     public async Task<LocalConvertResponseDto> ConvertAsync(
         IFormFile? file,
         ImageConvertSettings settings,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool waitForAvifSlot = false)
     {
         if (file is null || file.Length <= 0)
             return Fail(NoFileMessage);
@@ -100,8 +102,23 @@ public class LocalImageConverterService : ILocalImageConverterService
             return Fail(resizeError);
 
         var avifEncode = settings.OutputFormat == ImageOutputFormat.Avif && !settings.Favicon;
-        if (avifEncode && !_gate.TryEnterAvif())
-            return Busy();
+        var enteredAvif = false;
+        if (avifEncode)
+        {
+            if (waitForAvifSlot)
+            {
+                await _gate.EnterAvifAsync(cancellationToken);
+                enteredAvif = true;
+            }
+            else if (!_gate.TryEnterAvif())
+            {
+                return Busy();
+            }
+            else
+            {
+                enteredAvif = true;
+            }
+        }
 
         try
         {
@@ -222,7 +239,7 @@ public class LocalImageConverterService : ILocalImageConverterService
         }
         finally
         {
-            if (avifEncode)
+            if (enteredAvif)
                 _gate.ExitAvif();
         }
     }
@@ -258,14 +275,33 @@ public class LocalImageConverterService : ILocalImageConverterService
         if (validationError is not null)
             throw new InvalidOperationException(validationError);
 
+        var results = new LocalConvertResponseDto[files.Count];
+        var parallelism = Math.Max(1, _options.ResolveBatchParallelism());
+        await Parallel.ForEachAsync(
+            Enumerable.Range(0, files.Count),
+            new ParallelOptions
+            {
+                MaxDegreeOfParallelism = parallelism,
+                CancellationToken = cancellationToken
+            },
+            async (index, token) =>
+            {
+                results[index] = await ConvertAsync(
+                    files[index],
+                    settings,
+                    token,
+                    waitForAvifSlot: true);
+            });
+
         var errors = new List<string>();
         var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         using (var zip = new ZipArchive(destination, ZipArchiveMode.Create, leaveOpen: true))
         {
-            foreach (var file in files)
+            for (var i = 0; i < files.Count; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var result = await ConvertAsync(file, settings, cancellationToken);
+                var file = files[i];
+                var result = results[i];
                 if (!result.Success || result.FileBytes.Length == 0)
                 {
                     errors.Add($"{ErrorLabel(file.FileName)}: {result.ErrorMessage ?? FailedMessage}");

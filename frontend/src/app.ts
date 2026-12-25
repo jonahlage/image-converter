@@ -1,5 +1,15 @@
-// API_BASE: reads from a global set by the hosting page, or falls back to localhost for development
-const API_BASE = (window as any).__API_BASE__ || "http://localhost:5000/image-converter";
+// GitHub Pages calls the Railway API. Localhost keeps the development API.
+// A hosting page can still override the base with window.__API_BASE__.
+const API_BASE = resolveApiBase();
+
+function resolveApiBase(): string {
+  const override = (window as Window & { __API_BASE__?: string }).__API_BASE__;
+  if (typeof override === "string" && override.length > 0) return override;
+  if (location.hostname.endsWith("github.io")) {
+    return "https://imageconverter.up.railway.app/image-converter";
+  }
+  return "http://localhost:5000/image-converter";
+}
 
 interface CropRect {
   x: number;

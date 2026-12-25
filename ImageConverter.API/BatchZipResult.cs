@@ -5,8 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace ImageConverter.API;
 
 /// <summary>
-/// Writes a zip straight to the response body so the batch does not hold every
-/// converted image at once.
+/// Writes a zip straight to the response body after the batch conversions finish.
 /// </summary>
 public sealed class BatchZipResult : IActionResult
 {
@@ -28,7 +27,7 @@ public sealed class BatchZipResult : IActionResult
         {
             var response = context.HttpContext.Response;
             // ZipArchive writes the central directory with a synchronous Write.
-            // Entry bytes are still written asynchronously, one image at a time.
+            // Entry bytes are written asynchronously after conversion.
             var bodyControl = context.HttpContext.Features.Get<IHttpBodyControlFeature>();
             if (bodyControl is not null)
                 bodyControl.AllowSynchronousIO = true;

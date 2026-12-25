@@ -28,4 +28,18 @@ public sealed class ImageConversionOptions
 
     /// <summary>Maximum total size of one batch, in bytes. Default is 100 MiB.</summary>
     public long MaxBatchBytes { get; set; } = 100L * 1024 * 1024;
+
+    /// <summary>
+    /// Concurrent conversions inside one batch. Zero uses
+    /// <c>Math.Clamp(Environment.ProcessorCount, 1, 4)</c>.
+    /// </summary>
+    public int BatchParallelism { get; set; }
+
+    public int ResolveBatchParallelism()
+    {
+        if (BatchParallelism > 0)
+            return BatchParallelism;
+
+        return Math.Clamp(Environment.ProcessorCount, 1, 4);
+    }
 }
