@@ -1,6 +1,6 @@
 # Image Converter
 
-A .NET 10 REST API and a TypeScript frontend that convert images between PNG, JPEG, WebP, GIF, BMP, TIFF, TGA, QOI, and AVIF, with optional resize, JPEG, WebP, and AVIF quality, a before/after size comparison, batch zip downloads, and a favicon pack.
+A .NET 10 REST API and a TypeScript frontend that convert images between PNG, JPEG, WebP, GIF, BMP, TIFF, TGA, QOI, and AVIF, with optional resize, JPEG, WebP, and AVIF quality, a before/after size comparison, batch zip downloads, and a favicon pack. HEIC and HEIF photos, including iPhone uploads, can be used as input and converted to any of those output formats.
 
 ## Live demo
 
@@ -93,7 +93,7 @@ Multipart form field `file`, plus query parameters:
 
 When `quality` and `lossless` are both omitted, JPEG still uses `jpegQuality` (default 90) and WebP still uses the previous encoder defaults. Passing `quality` forces a lossy WebP at that quality. `lossless=true` forces a lossless WebP. AVIF uses quality 85 when `quality` is omitted, including when `jpegQuality` is set. `lossless=true` for AVIF writes quality 100 with `heic:chroma=444`. The demo's quality slider starts at 85 and is shown for JPEG, WebP, and AVIF; the lossless checkbox is shown for WebP and AVIF.
 
-AVIF is decoded and encoded with Magick.NET Q8. The upload is identified by an ISO BMFF `ftyp` brand of `avif`, `avis`, or `avio`. HEIC (HEVC) is not accepted. The first frame is decoded, handed to ImageSharp, and then auto-orient, rotate, flip, crop, resize, and metadata stripping run as they do for every other format. Encoding uses `heic:speed=6`. One AVIF encode is allowed 60 seconds. If that elapses, that image fails with `AVIF encoding timed out.` A batch lists the line in `errors.txt` and still returns the other files. Animated AVIF keeps the first frame. 10-bit and 12-bit AVIF is flattened to 8 bits per channel.
+AVIF is decoded and encoded with Magick.NET Q8. The upload is identified by an ISO BMFF `ftyp` brand of `avif`, `avis`, or `avio`. HEIC and HEIF uploads are identified by `heic`, `heix`, `hevc`, `hevx`, `mif1`, or `msf1` and decoded with the same Magick.NET / libheif bridge. HEIC and HEIF are input-only: they are not an `outputFormat`. The first frame is decoded, handed to ImageSharp, and then auto-orient, rotate, flip, crop, resize, and metadata stripping run as they do for every other format. Encoding uses `heic:speed=6`. One AVIF encode is allowed 60 seconds. If that elapses, that image fails with `AVIF encoding timed out.` A Magick decode that exceeds 60 seconds fails with `Image decoding timed out.` A batch lists the line in `errors.txt` and still returns the other files. Animated AVIF or HEIF keeps the first frame. 10-bit and 12-bit sources are flattened to 8 bits per channel.
 
 When both resize dimensions are set, the image is fitted inside that box and the aspect ratio is kept. When only one is set, the other side follows the aspect ratio. Animated images are converted from the first frame.
 
@@ -111,7 +111,7 @@ Success returns the converted bytes with a `Content-Type` and a sanitized file n
 | `X-Output-Width` | Encoded width in pixels |
 | `X-Output-Height` | Encoded height in pixels |
 
-CORS exposes those headers and `Content-Disposition` so the browser demo can read them. Errors return `400` and `{ "error": "..." }`. A body over the upload limit can be rejected with `413` before the action runs. Responses do not include exception text.
+CORS exposes those headers, `Content-Disposition`, and `Retry-After` so the browser demo can read them. Errors return `400` and `{ "error": "..." }`. A body over the upload limit can be rejected with `413` before the action runs. When the caller is over the per-IP limit, or every AVIF or batch slot is taken, the API returns `429` with `Retry-After` and `{ "error": "..." }`. Responses do not include exception text.
 
 ```bash
 curl -sS -D - -o out.webp \
@@ -150,6 +150,23 @@ Defaults live in `appsettings.json` under `ImageConversion`. Override them with 
 
 The server also caps a single ImageSharp buffer allocation. These limits are aimed at decompression bombs and huge resize targets.
 
+## Rate limiting and concurrency
+
+Convert, batch, and favicon requests are limited per client IP. `GET /health` is exempt so Railway health checks are never throttled. Defaults live in `appsettings.json` under `RateLimiting`. Override them with environment variables such as `RateLimiting__PermitLimit`.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `PermitLimit` | 30 | Convert, batch, and favicon requests allowed per IP in one window |
+| `WindowSeconds` | 60 | Fixed-window length |
+| `QueueLimit` | 0 | Extra requests queued after the permit limit. `0` rejects immediately |
+| `AvifConcurrency` | 2 | AVIF encodes that may run at once in the process |
+| `BatchConcurrency` | 2 | Batch zip conversions that may run at once in the process |
+| `BusyRetryAfterSeconds` | 2 | `Retry-After` value when a concurrency slot is unavailable |
+
+A request over the per-IP window returns `429` and `Too many requests. Try again later.` A request that finds every AVIF or batch slot busy returns `429` and `The converter is busy. Try again shortly.` Both responses include `Retry-After`.
+
+The API calls `UseForwardedHeaders` and trusts `X-Forwarded-For` from the immediate proxy so the limit keys off the real client IP behind Railway. If that header is missing, the limit uses `RemoteIpAddress`.
+
 ## CORS
 
 Origins are an explicit list. `*` is ignored in every environment, including Development.
@@ -181,7 +198,7 @@ From 3.2.0 on, a direct package reference fails `dotnet build -c Release` and `d
 
 ## AVIF and Magick.NET
 
-AVIF uses `Magick.NET-Q8-x64` 15.1.1 only. Every other format still goes through ImageSharp 3.2.1.
+AVIF encode and decode, and HEIC/HEIF decode, use `Magick.NET-Q8-x64` 15.1.1 only. Every other format still goes through ImageSharp 3.2.1. HEIC and HEIF are not written.
 
 Magick.NET is Apache-2.0. The native library is ImageMagick 7.1.2-36, under the [ImageMagick License](https://imagemagick.org/license/) (commercial use is allowed; redistribution needs attribution and a copy of the license). The package `Notice.txt` lists the bundled codecs, including aom 3.15.3 (BSD-2-Clause) and libheif / libde265 (LGPL). Those LGPL libraries are statically linked into `Magick.Native-Q8-x64.dll.so`. The linux-x64 publish layout keeps that `.so` as its own file so it can be replaced, and the publish output includes `Notice.txt` beside the app. The image does not install fontconfig, libheif, or libaom: this `.so` is linked only to glibc, and the API does not draw text.
 
@@ -191,8 +208,8 @@ At startup the process sets ImageMagick's width, height, area, and memory limits
 
 ```
 ImageConverter.Model/     DTOs and enums
-ImageConverter.Service/   ImageSharp conversion, the AVIF bridge, and limits
-ImageConverter.API/       ASP.NET Core host, CORS, and /health
+ImageConverter.Service/   ImageSharp conversion, the AVIF/HEIC bridge, and limits
+ImageConverter.API/       ASP.NET Core host, CORS, rate limiting, and /health
 ImageConverter.Tests/     API tests
 frontend/                 TypeScript UI
 ```

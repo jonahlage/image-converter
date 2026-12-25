@@ -4,18 +4,22 @@ using ImageConverter.Model.Enums;
 using ImageConverter.Service;
 using ImageConverter.Service.Services;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace ImageConverter.API.Controllers;
 
 [Route("image-converter")]
 [ApiController]
+[EnableRateLimiting(StartupHelperExtension.ConvertRateLimitPolicy)]
 public class ImageConverterController : ControllerBase
 {
     private readonly ILocalImageConverterService _localService;
+    private readonly HeavyWorkGate _gate;
 
-    public ImageConverterController(ILocalImageConverterService localService)
+    public ImageConverterController(ILocalImageConverterService localService, HeavyWorkGate gate)
     {
         _localService = localService;
+        _gate = gate;
     }
 
     /// <summary>
@@ -53,6 +57,9 @@ public class ImageConverterController : ControllerBase
                 rotate, flipHorizontal, flipVertical, cropX, cropY, cropWidth, cropHeight,
                 favicon, resizeWidth, resizeHeight),
             cancellationToken);
+
+        if (result.Busy)
+            return Busy();
 
         if (!result.Success || result.FileBytes.Length == 0)
             return BadRequest(new { error = result.ErrorMessage ?? LocalImageConverterService.FailedMessage });
@@ -97,13 +104,26 @@ public class ImageConverterController : ControllerBase
         if (error is not null)
             return BadRequest(new { error });
 
+        if (!_gate.TryEnterBatch())
+            return Busy();
+
         var settings = CreateSettings(
             outputFormat, jpegQuality, quality, lossless, stripMetadata,
             rotate, flipHorizontal, flipVertical, cropX, cropY, cropWidth, cropHeight,
             favicon, resizeWidth, resizeHeight);
         var batch = form.Files;
-        return new BatchZipResult((stream, token) =>
-            _localService.WriteBatchAsync(batch, settings, stream, token));
+        return new BatchZipResult(
+            (stream, token) => _localService.WriteBatchAsync(batch, settings, stream, token),
+            () => _gate.ExitBatch());
+    }
+
+    private IActionResult Busy()
+    {
+        Response.Headers.RetryAfter = _gate.BusyRetryAfterSeconds.ToString(
+            System.Globalization.CultureInfo.InvariantCulture);
+        return StatusCode(
+            StatusCodes.Status429TooManyRequests,
+            new { error = LocalImageConverterService.BusyMessage });
     }
 
     private static ImageConvertSettings CreateSettings(

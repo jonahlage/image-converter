@@ -14,6 +14,7 @@ internal enum AvifFailure
     Dimensions,
     Memory,
     Timeout,
+    DecodeTimeout,
     Failed
 }
 
@@ -29,13 +30,14 @@ internal sealed class AvifConversionException : Exception
 }
 
 /// <summary>
-/// Magick.NET is used only to read and write AVIF. Pixels still move through ImageSharp
+/// Magick.NET reads AVIF and HEIC/HEIF and writes AVIF. Pixels still move through ImageSharp
 /// so resize, crop, and metadata stripping stay on the existing path.
 /// </summary>
 internal static class AvifMagickBridge
 {
     public const int EncodeSpeed = 6;
     public static readonly TimeSpan EncodeTimeout = TimeSpan.FromSeconds(60);
+    public static readonly TimeSpan DecodeTimeout = TimeSpan.FromSeconds(60);
 
     private static readonly PngEncoder HandoffEncoder = new()
     {
@@ -87,30 +89,54 @@ internal static class AvifMagickBridge
         }
     }
 
-    public static async Task<Image> DecodeAsync(
+    public static Task<Image> DecodeAsync(
         ReadOnlyMemory<byte> data,
         DecoderOptions loadOptions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        DecodeAsync(data, loadOptions, cancellationToken, preserveOrientation: true, autoOrientHeic: false);
+
+    /// <summary>
+    /// HEIC/HEIF decode. Magick's <c>heic:preserve-orientation</c> flag, which AVIF needs,
+    /// reports the wrong pixel size for HEVC stills, so this path lets Magick apply
+    /// orientation and then clears the EXIF tag so ImageSharp does not rotate again.
+    /// </summary>
+    public static Task<Image> DecodeHeicAsync(
+        ReadOnlyMemory<byte> data,
+        DecoderOptions loadOptions,
+        CancellationToken cancellationToken) =>
+        DecodeAsync(data, loadOptions, cancellationToken, preserveOrientation: false, autoOrientHeic: true);
+
+    private static async Task<Image> DecodeAsync(
+        ReadOnlyMemory<byte> data,
+        DecoderOptions loadOptions,
+        CancellationToken cancellationToken,
+        bool preserveOrientation,
+        bool autoOrientHeic)
     {
         var settings = new MagickReadSettings();
         settings.SetDefines(new HeicReadDefines
         {
             PrimaryImage = true,
-            PreserveOrientation = true
+            PreserveOrientation = preserveOrientation
         });
 
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(DecodeTimeout);
         using var image = new MagickImage();
         try
         {
             using var input = new MemoryStream(data.ToArray(), writable: false);
-            await image.ReadAsync(input, settings, cancellationToken);
+            await image.ReadAsync(input, settings, timeoutCts.Token);
+
+            if (autoOrientHeic)
+                NormalizeHeicOrientation(image);
 
             var xmp = image.GetXmpProfile()?.ToByteArray();
             using var png = new MemoryStream();
-            await image.WriteAsync(png, MagickFormat.Png32, cancellationToken);
+            await image.WriteAsync(png, MagickFormat.Png32, timeoutCts.Token);
             png.Position = 0;
 
-            var decoded = await Image.LoadAsync(loadOptions, png, cancellationToken);
+            var decoded = await Image.LoadAsync(loadOptions, png, timeoutCts.Token);
             if (xmp is { Length: > 0 })
                 decoded.Metadata.XmpProfile = new SharpXmp.XmpProfile(xmp);
             return decoded;
@@ -119,14 +145,41 @@ internal static class AvifMagickBridge
         {
             throw new AvifConversionException(AvifFailure.Memory, ex);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException ex)
+        {
+            throw new AvifConversionException(AvifFailure.DecodeTimeout, ex);
+        }
         catch (MagickException) when (cancellationToken.IsCancellationRequested)
         {
             throw new OperationCanceledException(cancellationToken);
+        }
+        catch (MagickException) when (timeoutCts.IsCancellationRequested)
+        {
+            throw new AvifConversionException(AvifFailure.DecodeTimeout);
         }
         catch (MagickException ex)
         {
             throw new AvifConversionException(AvifFailure.Undecodable, ex);
         }
+    }
+
+    /// <summary>
+    /// Magick applies HEIC orientation while decoding but can leave the EXIF tag at
+    /// the original value. ImageSharp would then rotate a second time.
+    /// </summary>
+    private static void NormalizeHeicOrientation(MagickImage image)
+    {
+        image.AutoOrient();
+        var exif = image.GetExifProfile();
+        if (exif is null)
+            return;
+
+        exif.SetValue(ExifTag.Orientation, (ushort)1);
+        image.SetProfile(exif);
     }
 
     public static async Task<byte[]> EncodeAsync(

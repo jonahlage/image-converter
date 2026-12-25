@@ -55,6 +55,9 @@ public class LocalImageConverterService : ILocalImageConverterService
     public const string MemoryMessage = "The image exceeds the memory limit.";
     public const string FailedMessage = "Conversion failed.";
     public const string AvifEncodeTimeoutMessage = "AVIF encoding timed out.";
+    public const string DecodeTimeoutMessage = "Image decoding timed out.";
+    public const string BusyMessage = "The converter is busy. Try again shortly.";
+    public const string RateLimitedMessage = "Too many requests. Try again later.";
     public const string NoFilesMessage = "No files uploaded.";
     public const string ErrorsEntryName = "errors.txt";
 
@@ -67,15 +70,18 @@ public class LocalImageConverterService : ILocalImageConverterService
     private readonly ILogger<LocalImageConverterService> _logger;
     private readonly ImageConversionOptions _options;
     private readonly Configuration _configuration;
+    private readonly HeavyWorkGate _gate;
 
     public LocalImageConverterService(
         ILogger<LocalImageConverterService> logger,
         IOptions<ImageConversionOptions> options,
-        Configuration configuration)
+        Configuration configuration,
+        HeavyWorkGate gate)
     {
         _logger = logger;
         _options = options.Value;
         _configuration = configuration;
+        _gate = gate;
     }
 
     public async Task<LocalConvertResponseDto> ConvertAsync(
@@ -92,6 +98,10 @@ public class LocalImageConverterService : ILocalImageConverterService
         var resizeError = ValidateRequestedResize(settings.ResizeWidth, settings.ResizeHeight);
         if (resizeError is not null)
             return Fail(resizeError);
+
+        var avifEncode = settings.OutputFormat == ImageOutputFormat.Avif && !settings.Favicon;
+        if (avifEncode && !_gate.TryEnterAvif())
+            return Busy();
 
         try
         {
@@ -209,6 +219,11 @@ public class LocalImageConverterService : ILocalImageConverterService
         {
             _logger.LogError(ex, "Local image conversion failed");
             return Fail(FailedMessage);
+        }
+        finally
+        {
+            if (avifEncode)
+                _gate.ExitAvif();
         }
     }
 
@@ -460,37 +475,16 @@ public class LocalImageConverterService : ILocalImageConverterService
     private readonly record struct LoadedSource(Image? Image, string? Error);
 
     /// <summary>
-    /// AVIF is identified from the <c>ftyp</c> brand and decoded with Magick.NET.
-    /// Every other upload stays on ImageSharp, including other <c>ftyp</c> brands such as HEIC.
+    /// AVIF and HEIC/HEIF are identified from the <c>ftyp</c> brand and decoded with Magick.NET.
+    /// Every other upload stays on ImageSharp.
     /// </summary>
     private async Task<LoadedSource> LoadImageAsync(MemoryStream buffer, CancellationToken cancellationToken)
     {
-        if (TryCopyAvif(buffer, out var payload))
-        {
-            try
-            {
-                var (width, height) = AvifMagickBridge.ReadDimensions(payload);
-                if (width <= 0 || height <= 0)
-                    return new LoadedSource(null, UndecodableMessage);
+        if (TryCopyAvif(buffer, out var avifPayload))
+            return await DecodeMagickAsync(avifPayload, heic: false, cancellationToken);
 
-                if (!Fits(width, height, _options.MaxSourceDimension, _options.MaxSourcePixels))
-                    return new LoadedSource(null, DimensionsMessage);
-
-                var loadOptions = new DecoderOptions
-                {
-                    Configuration = _configuration,
-                    MaxFrames = 1,
-                    SkipMetadata = false
-                };
-                var decoded = await AvifMagickBridge.DecodeAsync(payload, loadOptions, cancellationToken);
-                return new LoadedSource(decoded, null);
-            }
-            catch (AvifConversionException ex)
-            {
-                _logger.LogWarning(ex.InnerException, "AVIF decoding failed ({Failure})", ex.Failure);
-                return new LoadedSource(null, MessageFor(ex.Failure));
-            }
-        }
+        if (TryCopyHeif(buffer, out var heifPayload))
+            return await DecodeMagickAsync(heifPayload, heic: true, cancellationToken);
 
         buffer.Position = 0;
         var identifyOptions = new DecoderOptions
@@ -547,8 +541,42 @@ public class LocalImageConverterService : ILocalImageConverterService
         AvifFailure.Dimensions => DimensionsMessage,
         AvifFailure.Memory => MemoryMessage,
         AvifFailure.Timeout => AvifEncodeTimeoutMessage,
+        AvifFailure.DecodeTimeout => DecodeTimeoutMessage,
         _ => FailedMessage
     };
+
+    private async Task<LoadedSource> DecodeMagickAsync(
+        byte[] payload,
+        bool heic,
+        CancellationToken cancellationToken)
+    {
+        var label = heic ? "HEIC" : "AVIF";
+        try
+        {
+            var (width, height) = AvifMagickBridge.ReadDimensions(payload);
+            if (width <= 0 || height <= 0)
+                return new LoadedSource(null, UndecodableMessage);
+
+            if (!Fits(width, height, _options.MaxSourceDimension, _options.MaxSourcePixels))
+                return new LoadedSource(null, DimensionsMessage);
+
+            var loadOptions = new DecoderOptions
+            {
+                Configuration = _configuration,
+                MaxFrames = 1,
+                SkipMetadata = false
+            };
+            var decoded = heic
+                ? await AvifMagickBridge.DecodeHeicAsync(payload, loadOptions, cancellationToken)
+                : await AvifMagickBridge.DecodeAsync(payload, loadOptions, cancellationToken);
+            return new LoadedSource(decoded, null);
+        }
+        catch (AvifConversionException ex)
+        {
+            _logger.LogWarning(ex.InnerException, "{Format} decoding failed ({Failure})", label, ex.Failure);
+            return new LoadedSource(null, MessageFor(ex.Failure));
+        }
+    }
 
     private static bool TryCopyAvif(MemoryStream buffer, out byte[] payload)
     {
@@ -564,11 +592,33 @@ public class LocalImageConverterService : ILocalImageConverterService
         return true;
     }
 
+    private static bool TryCopyHeif(MemoryStream buffer, out byte[] payload)
+    {
+        payload = Array.Empty<byte>();
+        if (buffer.Length > int.MaxValue || !buffer.TryGetBuffer(out var segment))
+            return false;
+
+        var written = segment.AsSpan(0, (int)buffer.Length);
+        if (!HeifDetector.IsHeif(written))
+            return false;
+
+        payload = written.ToArray();
+        return true;
+    }
+
     private static LocalConvertResponseDto Fail(string message) =>
         new()
         {
             Success = false,
             ErrorMessage = message
+        };
+
+    private static LocalConvertResponseDto Busy() =>
+        new()
+        {
+            Success = false,
+            Busy = true,
+            ErrorMessage = BusyMessage
         };
 
     private static (IImageEncoder encoder, string contentType, string extension) GetEncoder(

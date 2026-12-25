@@ -358,7 +358,12 @@ function showActiveFile() {
             return;
         state.sourceImage = null;
         $("originalCanvas").hidden = true;
-        setPlaceholder("originalPlaceholder", IMAGE_ICON, "No image");
+        if (isHeifFile(file)) {
+            setPlaceholder("originalPlaceholder", IMAGE_OFF_ICON, "This browser cannot preview HEIC/HEIF. Convert the image to see the result.");
+        }
+        else {
+            setPlaceholder("originalPlaceholder", IMAGE_ICON, "No image");
+        }
     };
     image.src = previewUrl;
     $("convertedImage").style.display = "none";
@@ -390,8 +395,7 @@ async function convert() {
         const elapsed = performance.now() - startTime;
         state.conversionTimeMs = Math.round(elapsed);
         if (!response.ok) {
-            const err = await response.json();
-            throw new Error(err.error || `HTTP ${response.status}`);
+            throw new Error(await readError(response));
         }
         const blob = await response.blob();
         const fileName = fileNameFromDisposition(response.headers.get("content-disposition")) ?? "converted";
@@ -445,8 +449,7 @@ async function downloadAll() {
     try {
         const response = await fetch(url, { method: "POST", body: formData });
         if (!response.ok) {
-            const err = await response.json();
-            throw new Error(err.error || `HTTP ${response.status}`);
+            throw new Error(await readError(response));
         }
         const blob = await response.blob();
         const fileName = fileNameFromDisposition(response.headers.get("content-disposition")) ?? "converted.zip";
@@ -495,6 +498,34 @@ function fileNameFromDisposition(header) {
 }
 function errorMessage(err) {
     return err instanceof Error ? err.message : "Conversion failed";
+}
+function isHeifFile(file) {
+    const name = file.name.toLowerCase();
+    const type = (file.type || "").toLowerCase();
+    return name.endsWith(".heic")
+        || name.endsWith(".heif")
+        || type === "image/heic"
+        || type === "image/heif"
+        || type === "image/heic-sequence"
+        || type === "image/heif-sequence";
+}
+async function readError(response) {
+    let message = `HTTP ${response.status}`;
+    try {
+        const err = await response.json();
+        if (err.error)
+            message = err.error;
+    }
+    catch {
+        // Keep the status text when the body is not JSON.
+    }
+    if (response.status !== 429)
+        return message;
+    const retry = response.headers.get("retry-after");
+    if (retry && !message.toLowerCase().includes("retry")) {
+        return `${message} Retry after ${retry} seconds.`;
+    }
+    return message || "Too many requests. Try again later.";
 }
 function showSizeCompare(originalBytes, outputBytes) {
     const compare = $("sizeCompare");

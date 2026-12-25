@@ -11,6 +11,9 @@ public class LocalConvertResponseDto
     public bool Success { get; set; }
     public string? ErrorMessage { get; set; }
 
+    /// <summary>True when a concurrency slot was unavailable and the caller should retry.</summary>
+    public bool Busy { get; set; }
+
     /// <summary>Uploaded file length, in bytes. Zero when conversion fails before the file is accepted.</summary>
     public long OriginalBytes { get; set; }
 
