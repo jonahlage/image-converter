@@ -27,7 +27,13 @@ declare let dragStart: {
     x: number;
     y: number;
 } | null;
+declare const IMAGE_ICON = "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"2\"/><circle cx=\"8.5\" cy=\"10\" r=\"1.4\"/><path d=\"M21 16.2 16.2 11.5 7 20\"/></svg>";
+declare const IMAGE_OFF_ICON = "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"2\"/><path d=\"M4 4l16 16\"/><circle cx=\"8.5\" cy=\"10\" r=\"1.4\"/><path d=\"M21 16.2 16.2 11.5 10.4 17.2\"/></svg>";
 declare function $(id: string): HTMLElement;
+declare function setLaidOutVisible(el: HTMLElement, visible: boolean): void;
+declare function setStatus(text: string, kind?: "idle" | "info" | "success" | "error"): void;
+declare function setPlaceholder(id: string, icon: string, text: string): void;
+declare function setConvertingUi(converting: boolean): void;
 declare function activeFile(): File | null;
 declare function filesFromClipboard(data: DataTransfer | null): File[];
 declare function namePastedFile(file: File, index: number): File;
