@@ -19,8 +19,36 @@ const state = {
     orientedHeight: 0,
 };
 let dragStart = null;
+const IMAGE_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.4"/><path d="M21 16.2 16.2 11.5 7 20"/></svg>`;
+const IMAGE_OFF_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M4 4l16 16"/><circle cx="8.5" cy="10" r="1.4"/><path d="M21 16.2 16.2 11.5 10.4 17.2"/></svg>`;
 function $(id) {
     return document.getElementById(id);
+}
+function setLaidOutVisible(el, visible) {
+    el.classList.toggle("is-concealed", !visible);
+    el.setAttribute("aria-hidden", visible ? "false" : "true");
+}
+function setStatus(text, kind = "idle") {
+    const status = $("status");
+    status.textContent = text;
+    status.className = kind === "idle" || !text ? "status" : `status ${kind}`;
+    if (kind === "error") {
+        status.setAttribute("role", "alert");
+        status.removeAttribute("aria-live");
+    }
+    else {
+        status.setAttribute("role", "status");
+        status.setAttribute("aria-live", "polite");
+    }
+}
+function setPlaceholder(id, icon, text) {
+    const placeholder = $(id);
+    placeholder.style.display = "flex";
+    placeholder.innerHTML = `<span class="placeholder-icon" aria-hidden="true">${icon}</span><span>${text}</span>`;
+}
+function setConvertingUi(converting) {
+    $("convertedCard").classList.toggle("is-converting", converting);
+    $("convertedCard").setAttribute("aria-busy", converting ? "true" : "false");
 }
 function activeFile() {
     return state.files[state.activeIndex] ?? null;
@@ -149,6 +177,10 @@ function init() {
         renderOriginal();
         updateCropInfo();
     });
+    window.addEventListener("resize", () => {
+        if (state.sourceImage)
+            renderOriginal();
+    });
     const canvas = $("originalCanvas");
     canvas.addEventListener("pointerdown", (event) => {
         if (!state.sourceImage)
@@ -186,9 +218,12 @@ function usesLossless(format) {
 function syncQualityControls() {
     const format = $("formatSelect").value;
     const lossless = $("losslessInput").checked && usesLossless(format);
-    $("qualityGroup").hidden = !usesQuality(format) || lossless;
-    $("losslessGroup").hidden = !usesLossless(format);
-    $("qualityInput").disabled = lossless;
+    const showQuality = usesQuality(format) && !lossless;
+    const showLossless = usesLossless(format);
+    setLaidOutVisible($("qualityGroup"), showQuality);
+    setLaidOutVisible($("losslessGroup"), showLossless);
+    $("qualityInput").disabled = !showQuality;
+    $("losslessInput").disabled = !showLossless;
     $("qualityValue").textContent = $("qualityInput").value;
 }
 function buildQuery() {
@@ -239,10 +274,7 @@ function addFiles(incoming) {
     renderFileList();
     showActiveFile();
     const count = state.files.length;
-    $("status").textContent = count === 1
-        ? `Loaded "${state.files[0].name}" — choose a format and click Convert`
-        : `Loaded ${count} images. Convert previews the selected file, or Download all as a zip.`;
-    $("status").className = "status info";
+    setStatus(count === 1 ? `Loaded "${state.files[0].name}"` : `${count} images loaded`, "info");
 }
 function selectFile(index) {
     if (index < 0 || index >= state.files.length || index === state.activeIndex)
@@ -268,13 +300,12 @@ function renderFileList() {
     const list = $("fileList");
     list.replaceChildren();
     const downloadAllBtn = $("downloadAllBtn");
+    const showDownloadAll = state.files.length >= 2;
+    setLaidOutVisible(downloadAllBtn, showDownloadAll);
+    downloadAllBtn.disabled = !showDownloadAll || state.isConverting;
     if (state.files.length === 0) {
-        list.hidden = true;
-        downloadAllBtn.disabled = true;
         return;
     }
-    list.hidden = false;
-    downloadAllBtn.disabled = state.isConverting;
     state.files.forEach((file, index) => {
         const item = document.createElement("li");
         const chip = document.createElement("button");
@@ -327,14 +358,12 @@ function showActiveFile() {
             return;
         state.sourceImage = null;
         $("originalCanvas").hidden = true;
-        $("originalPlaceholder").style.display = "flex";
+        setPlaceholder("originalPlaceholder", IMAGE_ICON, "No image");
     };
     image.src = previewUrl;
     $("convertedImage").style.display = "none";
-    $("convertedPlaceholder").style.display = "flex";
-    $("convertedPlaceholder").innerHTML =
-        `<span class="placeholder-icon">🖼️</span><span>Converted image will appear here</span>`;
-    $("convertedInfo").textContent = "Waiting for conversion...";
+    setPlaceholder("convertedPlaceholder", IMAGE_ICON, "Not converted yet");
+    $("convertedInfo").textContent = "Not converted yet";
     hideSizeCompare();
     $("downloadBtn").disabled = true;
     $("convertBtn").disabled = false;
@@ -350,6 +379,7 @@ async function convert() {
     formData.append("file", file);
     state.isConverting = true;
     setBusy(true, "Converting...");
+    setConvertingUi(true);
     convertBtn.textContent = "Converting...";
     const startTime = performance.now();
     try {
@@ -373,9 +403,7 @@ async function convert() {
         const nonPreviewFormats = ["3", "4", "6", "7", "favicon"]; // Bmp, Tiff, Tga, Qoi, favicon zip
         const showDownloadFallback = () => {
             convImg.style.display = "none";
-            $("convertedPlaceholder").style.display = "flex";
-            $("convertedPlaceholder").innerHTML =
-                `<span class="placeholder-icon">✅</span><span>Converted to ${fileName}</span><span style="font-size:0.85rem;opacity:0.6;">Browser can't preview this format — use Download</span>`;
+            setPlaceholder("convertedPlaceholder", IMAGE_OFF_ICON, "No preview for this format");
         };
         if (nonPreviewFormats.includes(outputFormat)) {
             showDownloadFallback();
@@ -392,15 +420,14 @@ async function convert() {
             `${fileName} — ${dimensionText}${formatBytes(blob.size)} — ${state.conversionTimeMs}ms`;
         showSizeCompare(file.size, blob.size);
         $("downloadBtn").disabled = false;
-        $("status").textContent = `Conversion complete in ${state.conversionTimeMs}ms`;
-        $("status").className = "status success";
+        setStatus(`Conversion complete in ${state.conversionTimeMs}ms`, "success");
     }
     catch (err) {
-        $("status").textContent = `Error: ${errorMessage(err)}`;
-        $("status").className = "status error";
+        setStatus(`Error: ${errorMessage(err)}`, "error");
     }
     finally {
         state.isConverting = false;
+        setConvertingUi(false);
         setBusy(false);
         convertBtn.textContent = "Convert";
     }
@@ -414,6 +441,7 @@ async function downloadAll() {
         formData.append("files", file);
     state.isConverting = true;
     setBusy(true, `Converting ${state.files.length} image${state.files.length === 1 ? "" : "s"}...`);
+    setConvertingUi(true);
     try {
         const response = await fetch(url, { method: "POST", body: formData });
         if (!response.ok) {
@@ -428,25 +456,23 @@ async function downloadAll() {
         a.download = fileName;
         a.click();
         URL.revokeObjectURL(objectUrl);
-        $("status").textContent =
-            `Downloaded ${fileName} (${formatBytes(blob.size)}). If a file failed, errors.txt inside the zip lists it.`;
-        $("status").className = "status success";
+        setStatus(`Downloaded ${fileName} (${formatBytes(blob.size)})`, "success");
     }
     catch (err) {
-        $("status").textContent = `Error: ${errorMessage(err)}`;
-        $("status").className = "status error";
+        setStatus(`Error: ${errorMessage(err)}`, "error");
     }
     finally {
         state.isConverting = false;
+        setConvertingUi(false);
         setBusy(false);
     }
 }
 function setBusy(busy, status) {
     $("convertBtn").disabled = busy || activeFile() === null;
-    $("downloadAllBtn").disabled = busy || state.files.length === 0;
+    const downloadAllBtn = $("downloadAllBtn");
+    downloadAllBtn.disabled = busy || state.files.length < 2;
     if (status) {
-        $("status").textContent = status;
-        $("status").className = "status info";
+        setStatus(status, "info");
     }
 }
 function outputDimensions(response) {
@@ -478,11 +504,11 @@ function showSizeCompare(originalBytes, outputBytes) {
     compare.textContent = `${formatBytes(originalBytes)} → ${formatBytes(outputBytes)} (${sign}${rounded}%)`;
     compare.classList.toggle("smaller", percent < 0);
     compare.classList.toggle("larger", percent > 0);
-    compare.hidden = false;
+    setLaidOutVisible(compare, true);
 }
 function hideSizeCompare() {
     const compare = $("sizeCompare");
-    compare.hidden = true;
+    setLaidOutVisible(compare, false);
     compare.textContent = "";
     compare.classList.remove("smaller", "larger");
 }
@@ -522,21 +548,19 @@ function clear() {
     updateCropInfo();
     $("originalCanvas").hidden = true;
     $("originalImage").style.display = "none";
-    $("originalPlaceholder").style.display = "flex";
-    $("originalInfo").textContent = "No file selected";
+    setPlaceholder("originalPlaceholder", IMAGE_ICON, "No image");
+    $("originalInfo").textContent = "No image";
     $("convertedImage").style.display = "none";
-    $("convertedPlaceholder").style.display = "flex";
-    $("convertedPlaceholder").innerHTML =
-        `<span class="placeholder-icon">🖼️</span><span>Converted image will appear here</span>`;
-    $("convertedInfo").textContent = "Waiting for conversion...";
+    setPlaceholder("convertedPlaceholder", IMAGE_ICON, "Not converted yet");
+    $("convertedInfo").textContent = "Not converted yet";
     hideSizeCompare();
+    setConvertingUi(false);
     renderFileList();
     $("convertBtn").disabled = true;
     $("downloadBtn").disabled = true;
     $("downloadAllBtn").disabled = true;
     $("fileInput").value = "";
-    $("status").textContent = "Upload an image to get started";
-    $("status").className = "status info";
+    setStatus("", "idle");
 }
 function syncTransformControls() {
     $("rotateBtn").textContent = `Rotation: ${state.rotate}°`;
@@ -546,9 +570,13 @@ function syncTransformControls() {
 }
 function updateCropInfo() {
     const info = $("cropInfo");
-    info.textContent = state.crop
-        ? `Crop ${state.crop.x}, ${state.crop.y} · ${state.crop.width}×${state.crop.height}`
-        : "Drag on the original preview to crop";
+    if (!state.crop) {
+        info.textContent = "";
+        setLaidOutVisible(info, false);
+        return;
+    }
+    info.textContent = `${state.crop.width}×${state.crop.height} · ${state.crop.x}, ${state.crop.y}`;
+    setLaidOutVisible(info, true);
 }
 function renderOriginal() {
     const canvas = $("originalCanvas");
@@ -564,7 +592,10 @@ function renderOriginal() {
     const destH = swapped ? srcW : srcH;
     state.orientedWidth = destW;
     state.orientedHeight = destH;
-    const scale = Math.min(460 / destW, 350 / destH, 1);
+    const body = canvas.parentElement;
+    const maxW = Math.max(1, (body?.clientWidth ?? 460) - 32);
+    const maxH = Math.max(1, (body?.clientHeight ?? 380) - 32);
+    const scale = Math.min(maxW / destW, maxH / destH, 1);
     state.previewScale = scale;
     canvas.width = Math.max(1, Math.round(destW * scale));
     canvas.height = Math.max(1, Math.round(destH * scale));
