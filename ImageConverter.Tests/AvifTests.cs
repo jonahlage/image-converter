@@ -245,11 +245,23 @@ public class AvifTests : IClassFixture<ApiFactory>
     [Theory]
     [InlineData("heic", "mif1")]
     [InlineData("mif1", "heic")]
-    [InlineData("isom", "mp41")]
-    public async Task Non_avif_ftyp_stays_unrecognized(string major, string compatible)
+    public async Task Truncated_heic_brand_is_undecodable(string major, string compatible)
     {
         var response = await ApiClient.ConvertAsync(
             _client, Ftyp(major, compatible), "photo.heic", "outputFormat=Png");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Contains(LocalImageConverterService.UndecodableMessage, body, StringComparison.Ordinal);
+        Assert.DoesNotContain(LocalImageConverterService.UnrecognizedMessage, body, StringComparison.Ordinal);
+        AssertNoLibraryLeak(body);
+    }
+
+    [Fact]
+    public async Task Non_image_ftyp_stays_unrecognized()
+    {
+        var response = await ApiClient.ConvertAsync(
+            _client, Ftyp("isom", "mp41"), "clip.mp4", "outputFormat=Png");
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var body = await response.Content.ReadAsStringAsync();

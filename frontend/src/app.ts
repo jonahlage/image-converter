@@ -389,7 +389,14 @@ function showActiveFile(): void {
     if (state.originalPreviewUrl !== previewUrl) return;
     state.sourceImage = null;
     ($("originalCanvas") as HTMLCanvasElement).hidden = true;
-    setPlaceholder("originalPlaceholder", IMAGE_ICON, "No image");
+    if (isHeifFile(file)) {
+      setPlaceholder(
+        "originalPlaceholder",
+        IMAGE_OFF_ICON,
+        "This browser cannot preview HEIC/HEIF. Convert the image to see the result.");
+    } else {
+      setPlaceholder("originalPlaceholder", IMAGE_ICON, "No image");
+    }
   };
   image.src = previewUrl;
 
@@ -429,8 +436,7 @@ async function convert(): Promise<void> {
     state.conversionTimeMs = Math.round(elapsed);
 
     if (!response.ok) {
-      const err = await response.json();
-      throw new Error(err.error || `HTTP ${response.status}`);
+      throw new Error(await readError(response));
     }
 
     const blob = await response.blob();
@@ -489,8 +495,7 @@ async function downloadAll(): Promise<void> {
   try {
     const response = await fetch(url, { method: "POST", body: formData });
     if (!response.ok) {
-      const err = await response.json();
-      throw new Error(err.error || `HTTP ${response.status}`);
+      throw new Error(await readError(response));
     }
 
     const blob = await response.blob();
@@ -539,6 +544,35 @@ function fileNameFromDisposition(header: string | null): string | null {
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : "Conversion failed";
+}
+
+function isHeifFile(file: File): boolean {
+  const name = file.name.toLowerCase();
+  const type = (file.type || "").toLowerCase();
+  return name.endsWith(".heic")
+    || name.endsWith(".heif")
+    || type === "image/heic"
+    || type === "image/heif"
+    || type === "image/heic-sequence"
+    || type === "image/heif-sequence";
+}
+
+async function readError(response: Response): Promise<string> {
+  let message = `HTTP ${response.status}`;
+  try {
+    const err = await response.json() as { error?: string };
+    if (err.error) message = err.error;
+  } catch {
+    // Keep the status text when the body is not JSON.
+  }
+
+  if (response.status !== 429) return message;
+
+  const retry = response.headers.get("retry-after");
+  if (retry && !message.toLowerCase().includes("retry")) {
+    return `${message} Retry after ${retry} seconds.`;
+  }
+  return message || "Too many requests. Try again later.";
 }
 
 function showSizeCompare(originalBytes: number, outputBytes: number): void {

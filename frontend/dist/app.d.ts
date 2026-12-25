@@ -53,6 +53,8 @@ declare function setBusy(busy: boolean, status?: string): void;
 declare function outputDimensions(response: Response): string;
 declare function fileNameFromDisposition(header: string | null): string | null;
 declare function errorMessage(err: unknown): string;
+declare function isHeifFile(file: File): boolean;
+declare function readError(response: Response): Promise<string>;
 declare function showSizeCompare(originalBytes: number, outputBytes: number): void;
 declare function hideSizeCompare(): void;
 declare function formatBytes(bytes: number): string;
