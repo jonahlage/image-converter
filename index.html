@@ -73,7 +73,7 @@
       align-items: center;
       justify-content: center;
       flex-wrap: wrap;
-      max-width: 800px;
+      max-width: 1000px;
       margin: 0 auto 2rem;
     }
     .control-group {
@@ -166,13 +166,6 @@
       max-width: 1000px;
       margin: 0 auto;
     }
-    @media (max-width: 700px) {
-      body { padding: 1.25rem; }
-      .preview-grid { grid-template-columns: 1fr; }
-      .preview-body { height: 280px; }
-      .preview-body img,
-      .preview-body canvas { max-height: calc(280px - 2rem); }
-    }
 
     .preview-card {
       background: #18181b;
@@ -252,14 +245,21 @@
 
     .preview-footer {
       padding: 0.6rem 1rem;
-      min-height: 3.4rem;
+      height: 3.85rem;
       border-top: 1px solid #27272a;
       font-size: 0.8rem;
       color: #71717a;
+      overflow: hidden;
+    }
+    #originalInfo, #convertedInfo, .size-compare {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      line-height: 1.25;
     }
     .size-compare {
-      margin-top: 0.25rem;
-      min-height: 1.15em;
+      margin-top: 0.2rem;
+      height: 1.25em;
       color: #e4e4e7;
       font-variant-numeric: tabular-nums;
     }
@@ -291,6 +291,14 @@
     .file-remove { padding: 0.25rem 0.55rem; color: #a1a1aa; }
 
     input[type="file"] { display: none; }
+
+    @media (max-width: 700px) {
+      body { padding: 1.25rem; }
+      .preview-grid { grid-template-columns: 1fr; }
+      .preview-body { height: 280px; }
+      .preview-body img,
+      .preview-body canvas { max-height: calc(280px - 2rem); }
+    }
   </style>
 </head>
 <body>
