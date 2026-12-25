@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' https://imageconverter.up.railway.app http://localhost:5000 http://127.0.0.1:5000 http://localhost:3000 http://127.0.0.1:3000; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
   <title>Image Converter</title>
   <link rel="icon" href="favicon.ico" sizes="any">
   <link rel="icon" type="image/png" href="favicon.png" sizes="256x256">
@@ -419,13 +420,6 @@
     </div>
   </div>
 
-  <script>
-    // GitHub Pages calls the Railway API. Local dev (localhost) leaves this
-    // unset so src/app.ts keeps using http://localhost:5000/image-converter.
-    if (location.hostname.endsWith("github.io")) {
-      window.__API_BASE__ = "https://imageconverter.up.railway.app/image-converter";
-    }
-  </script>
   <script src="dist/app.js"></script>
 </body>
 </html>

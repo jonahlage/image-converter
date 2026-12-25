@@ -4,6 +4,7 @@ obj/
 *.suo
 .vs/
 node_modules/
+frontend/dist/
 
 # Environment-specific
 appsettings.Development.json

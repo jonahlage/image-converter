@@ -4,9 +4,9 @@ A .NET 10 REST API and a TypeScript frontend that convert images between PNG, JP
 
 ## Live demo
 
-[https://jonahlage.github.io/image-converter/frontend/](https://jonahlage.github.io/image-converter/frontend/)
+[https://jonahlage.github.io/image-converter/](https://jonahlage.github.io/image-converter/)
 
-The GitHub Pages site is the frontend. When it is opened on `github.io` it calls the Railway API at `https://imageconverter.up.railway.app` (`POST /image-converter/local/convert`). Serving the same frontend on localhost leaves the API base unset, so it keeps using `http://localhost:5000/image-converter`.
+The GitHub Pages site is the frontend. `frontend/` is the source of truth. A GitHub Actions workflow builds that folder and publishes `index.html`, the favicons, and `dist/app.js`. When the page is opened on `github.io` it calls the Railway API at `https://imageconverter.up.railway.app` (`POST /image-converter/local/convert`). Serving the same frontend on localhost keeps using `http://localhost:5000/image-converter`.
 
 The API allows the Pages origin `https://jonahlage.github.io`. Railway routes the public domain to port **8080** inside the container and checks `GET /health`.
 
@@ -121,7 +121,7 @@ curl -sS -D - -o out.webp \
 
 ### `POST /image-converter/local/convert/batch`
 
-Same query parameters as the single-image endpoint. The multipart field is `files`, repeated once per image. Every file is converted with those settings. The response is `application/zip` (`converted.zip`), streamed as each image finishes so only one image is decoded at a time.
+Same query parameters as the single-image endpoint. The multipart field is `files`, repeated once per image. Every file is converted with those settings. Independent conversions run in parallel, bounded by `ImageConversion:BatchParallelism` (default `Math.Clamp(Environment.ProcessorCount, 1, 4)`). AVIF encodes still wait for an `AvifConcurrency` slot, and the request still needs a batch slot. Converted files are then written to `application/zip` (`converted.zip`) in upload order.
 
 A file that fails validation or decoding does not fail the batch. The zip contains the images that succeeded plus `errors.txt`, one line per failure (`file name: reason`). The line uses the same messages as the single-image endpoint and does not include exception text. If every file fails, the response is still `200` and the zip contains only `errors.txt`.
 
@@ -147,6 +147,7 @@ Defaults live in `appsettings.json` under `ImageConversion`. Override them with 
 | Max resize pixels | 25,000,000 |
 | Max files in one batch | 20 |
 | Max total size of one batch | 100 MiB (104857600 bytes) |
+| Batch conversion parallelism | `0` (use `Math.Clamp(Environment.ProcessorCount, 1, 4)`) |
 
 The server also caps a single ImageSharp buffer allocation. These limits are aimed at decompression bombs and huge resize targets.
 
@@ -166,6 +167,19 @@ Convert, batch, and favicon requests are limited per client IP. `GET /health` is
 A request over the per-IP window returns `429` and `Too many requests. Try again later.` A request that finds every AVIF or batch slot busy returns `429` and `The converter is busy. Try again shortly.` Both responses include `Retry-After`.
 
 The API calls `UseForwardedHeaders` and trusts `X-Forwarded-For` from the immediate proxy so the limit keys off the real client IP behind Railway. If that header is missing, the limit uses `RemoteIpAddress`.
+
+## Security headers
+
+Every API response, including `GET /health`, conversion downloads, and errors, carries:
+
+| Header | Value |
+| --- | --- |
+| `X-Content-Type-Options` | `nosniff` |
+| `Referrer-Policy` | `no-referrer` |
+| `X-Frame-Options` | `DENY` |
+| `Permissions-Policy` | `accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()` |
+
+The Pages frontend sets a Content-Security-Policy meta tag that allows its own script, inline styles, `blob:` and `data:` images, and connections to the Railway API plus the localhost development endpoints.
 
 ## CORS
 
@@ -211,7 +225,7 @@ ImageConverter.Model/     DTOs and enums
 ImageConverter.Service/   ImageSharp conversion, the AVIF/HEIC bridge, and limits
 ImageConverter.API/       ASP.NET Core host, CORS, rate limiting, and /health
 ImageConverter.Tests/     API tests
-frontend/                 TypeScript UI
+frontend/                 TypeScript UI (source of truth for the Pages site)
 ```
 
 `appsettings.Development.json` is gitignored. The shared defaults are in `appsettings.json`. Create the development file locally only if you want machine-specific overrides.

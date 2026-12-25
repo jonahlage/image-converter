@@ -30,6 +30,9 @@ public sealed class HeavyWorkGate : IDisposable
 
     public bool TryEnterAvif() => _avif.Wait(0);
 
+    public Task EnterAvifAsync(CancellationToken cancellationToken) =>
+        _avif.WaitAsync(cancellationToken);
+
     public void ExitAvif() => _avif.Release();
 
     public bool TryEnterBatch() => _batch.Wait(0);

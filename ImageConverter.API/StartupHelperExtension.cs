@@ -130,6 +130,7 @@ public static class StartupHelperExtension
         }
 
         app.UseForwardedHeaders();
+        app.UseSecurityHeaders();
 
         // CORS wraps the exception handler and the rate limiter so 429 and
         // other error responses still carry Access-Control-Allow-Origin
