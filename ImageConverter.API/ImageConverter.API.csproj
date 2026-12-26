@@ -8,12 +8,18 @@
     <ProjectReference Include="..\ImageConverter.Model\ImageConverter.Model.csproj" />
     <ProjectReference Include="..\ImageConverter.Service\ImageConverter.Service.csproj" />
   </ItemGroup>
-  <!-- Magick.NET ships Notice.txt at the nupkg root, not as content, so publish has to copy it. -->
-  <Target Name="IncludeMagickNotice" AfterTargets="ComputeFilesToPublish">
+  <!-- Magick.NET ships Notice.txt at the nupkg root, not as content, so publish has to copy it.
+       Resolve the restored package version so a Magick.NET bump does not break publish. -->
+  <Target Name="IncludeMagickNotice" AfterTargets="ComputeFilesToPublish" DependsOnTargets="ResolvePackageAssets">
+    <ItemGroup>
+      <_MagickPackageAsset Include="@(RuntimeCopyLocalItems)" Condition="'%(RuntimeCopyLocalItems.NuGetPackageId)' == 'Magick.NET-Q8-x64'" />
+    </ItemGroup>
     <PropertyGroup>
-      <_MagickNotice>$(NuGetPackageRoot)magick.net-q8-x64/15.1.1/Notice.txt</_MagickNotice>
+      <_MagickNetVersion>@(_MagickPackageAsset->'%(NuGetPackageVersion)'->Distinct())</_MagickNetVersion>
+      <_MagickNotice Condition="'$(_MagickNetVersion)' != ''">$(NuGetPackageRoot)magick.net-q8-x64/$(_MagickNetVersion)/Notice.txt</_MagickNotice>
     </PropertyGroup>
-    <Error Text="Magick.NET Notice.txt was not found at $(_MagickNotice)." Condition="!Exists('$(_MagickNotice)')" />
+    <Error Text="Magick.NET-Q8-x64 was not found in the restored package assets." Condition="'$(_MagickNetVersion)' == ''" />
+    <Error Text="Magick.NET Notice.txt was not found at $(_MagickNotice)." Condition="'$(_MagickNotice)' == '' Or !Exists('$(_MagickNotice)')" />
     <ItemGroup>
       <ResolvedFileToPublish Include="$(_MagickNotice)">
         <RelativePath>Notice.txt</RelativePath>
