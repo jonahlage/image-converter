@@ -55,5 +55,8 @@ COPY --from=build /app/publish .
 ENV PORT=8080
 EXPOSE 8080
 
+# Official ASP.NET images include a non-root `app` user. Port 8080 is unprivileged.
+USER app
+
 # Start the API — Program.cs binds http://0.0.0.0:$PORT when PORT is set.
 ENTRYPOINT ["dotnet", "ImageConverter.API.dll"]
